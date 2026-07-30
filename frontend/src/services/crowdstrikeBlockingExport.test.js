@@ -100,6 +100,55 @@ test('only IPv4 MD5 and SHA256 are included in blocking rows', () => {
   assert.deepEqual(rows.map((row) => row.type), ['sha256', 'md5', 'ipv4'])
 })
 
+test('domains are excluded by default and included only when option is enabled', () => {
+  const indicators = [
+    indicator('FileSha256', 'a'.repeat(64)),
+    indicator('FileMd5', 'b'.repeat(32)),
+    indicator('IpAddress', '10.0.0.1'),
+    indicator('DomainName', 'example.com'),
+  ]
+
+  const defaultRows = getCrowdStrikeBlockingRows(indicators, {
+    severity: 'high',
+    description: CROWDSTRIKE_DEFAULT_DESCRIPTION,
+  })
+  const rowsWithDomains = getCrowdStrikeBlockingRows(indicators, {
+    severity: 'high',
+    description: CROWDSTRIKE_DEFAULT_DESCRIPTION,
+    includeDomains: true,
+  })
+  const rowsDisabledAgain = getCrowdStrikeBlockingRows(indicators, {
+    severity: 'high',
+    description: CROWDSTRIKE_DEFAULT_DESCRIPTION,
+    includeDomains: false,
+  })
+
+  assert.equal(defaultRows.some((row) => row.type === 'domain'), false)
+  assert.equal(rowsWithDomains.some((row) => row.type === 'domain' && row.value === 'example.com'), true)
+  assert.equal(rowsDisabledAgain.some((row) => row.type === 'domain'), false)
+})
+
+test('enabled domain rows use exact field mappings and selected severity/description', () => {
+  const rows = getCrowdStrikeBlockingRows([
+    indicator('DomainName', 'example.com'),
+  ], {
+    severity: 'medium',
+    description: 'IOC domain import',
+    includeDomains: true,
+  })
+
+  assert.equal(rows.length, 1)
+  assert.deepEqual(rows[0], {
+    type: 'domain',
+    value: 'example.com',
+    action: 'detect',
+    severity: 'medium',
+    description: 'IOC domain import',
+    platforms: CROWDSTRIKE_BLOCKING_FIXED_PLATFORMS,
+    applied_globally: CROWDSTRIKE_BLOCKING_FIXED_APPLIED_GLOBALLY,
+  })
+})
+
 test('type and action mappings are exact', () => {
   const rows = getCrowdStrikeBlockingRows([
     indicator('FileSha256', 'a'.repeat(64)),
@@ -212,6 +261,39 @@ test('eligible count includes only unique IPv4 MD5 SHA256 indicators', () => {
   assert.equal(count, 3)
 })
 
+test('enabled domain export does not convert URLs and still excludes SHA1', () => {
+  const rows = getCrowdStrikeBlockingRows([
+    indicator('DomainName', 'Sub.Domain.Example.com'),
+    indicator('Url', 'https://sub.domain.example.com/path'),
+    indicator('FileSha1', 'c'.repeat(40)),
+    indicator('IpAddress', '10.0.0.2'),
+  ], {
+    severity: 'high',
+    description: CROWDSTRIKE_DEFAULT_DESCRIPTION,
+    includeDomains: true,
+  })
+
+  assert.equal(rows.some((row) => row.type === 'domain' && row.value === 'Sub.Domain.Example.com'), true)
+  assert.equal(rows.some((row) => row.type === 'url' || row.value.includes('https://')), false)
+  assert.equal(rows.some((row) => row.type === 'sha1' || row.value === 'c'.repeat(40)), false)
+})
+
+test('eligible count changes only when includeDomains option is enabled', () => {
+  const indicators = [
+    indicator('IpAddress', '8.8.8.8'),
+    indicator('FileMd5', 'a'.repeat(32)),
+    indicator('FileSha256', 'b'.repeat(64)),
+    indicator('DomainName', 'evil.com'),
+    indicator('Url', 'https://evil.com'),
+  ]
+
+  const withoutDomains = getCrowdStrikeBlockingEligibleCount(indicators)
+  const withDomains = getCrowdStrikeBlockingEligibleCount(indicators, { includeDomains: true })
+
+  assert.equal(withoutDomains, 3)
+  assert.equal(withDomains, 4)
+})
+
 test('total detected count includes all valid parsed indicators', () => {
   const totalDetectedCount = getCrowdStrikeTotalDetectedCount([
     indicator('IpAddress', '8.8.8.8', true),
@@ -282,6 +364,29 @@ test('CrowdStrike CSV export starts with one UTF-8 BOM and header follows immedi
     assert.equal(exported.count, 1)
     assert.equal(result.mimeType, 'text/csv;charset=utf-8')
     assert.equal(result.clicked, true)
+    assert.equal(result.payload.startsWith('\uFEFF'), true)
+    assert.equal(result.payload.startsWith('\uFEFF\uFEFF'), false)
+    assert.equal(result.payload.startsWith(`\uFEFF${expectedHeader}\n`), true)
+    assert.equal(result.payload.slice(1).includes('\uFEFF'), false)
+  })
+})
+
+test('including domains preserves CSV header order and BOM behavior', () => {
+  withDownloadMocks((getResult) => {
+    const exported = exportCrowdStrikeBlockingCsv([
+      indicator('DomainName', 'example.com'),
+      indicator('IpAddress', '10.0.0.1'),
+    ], {
+      severity: 'high',
+      description: CROWDSTRIKE_DEFAULT_DESCRIPTION,
+      includeDomains: true,
+      campaignName: 'Q3 Campaign',
+    })
+
+    const result = getResult()
+    const expectedHeader = CROWDSTRIKE_BLOCKING_CSV_COLUMNS.join(',')
+
+    assert.equal(exported.filename, 'crowdstrike-iocs.csv')
     assert.equal(result.payload.startsWith('\uFEFF'), true)
     assert.equal(result.payload.startsWith('\uFEFF\uFEFF'), false)
     assert.equal(result.payload.startsWith(`\uFEFF${expectedHeader}\n`), true)

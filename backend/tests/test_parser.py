@@ -3,12 +3,14 @@ import sys
 from io import BytesIO
 
 from openpyxl import Workbook
+import tldextract
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from app.enums.action import Action
 from app.enums.category import Category
 from app.enums.indicator_type import IndicatorType
+import app.services.parser as parser_service
 from app.services.parser import parse_bulk_text, parse_ioc, prepare_text_from_upload
 
 
@@ -37,6 +39,50 @@ def test_parse_ioc_returns_enum_indicator_for_email_and_hashes():
     assert md5_ioc.indicator_type is IndicatorType.FILE_MD5
     assert sha1_ioc.indicator_type is IndicatorType.FILE_SHA1
     assert sha256_ioc.indicator_type is IndicatorType.FILE_SHA256
+
+
+def test_parse_ioc_rejects_dotted_technical_identifiers_as_domains():
+    namespace_ioc = parse_ioc("System.Management.Automation.AmsiUtils")
+    executable_ioc = parse_ioc("powershell.exe")
+
+    assert namespace_ioc.valid is False
+    assert namespace_ioc.indicator_type is None
+    assert namespace_ioc.reason == "unsupported_indicator"
+
+    assert executable_ioc.valid is False
+    assert executable_ioc.indicator_type is None
+    assert executable_ioc.reason == "unsupported_indicator"
+
+
+def test_parse_ioc_accepts_valid_public_domains():
+    valid_domains = [
+        "aisrael.org",
+        "fine-work-team.com",
+        "gravityzone.army",
+        "example.co.uk",
+        "subdomain.example.com",
+    ]
+
+    for domain in valid_domains:
+        parsed = parse_ioc(domain)
+        assert parsed.valid is True
+        assert parsed.indicator_type is IndicatorType.DOMAIN_NAME
+
+
+def test_domain_validation_uses_offline_public_suffix_snapshot_without_network_fetch(monkeypatch):
+    extractor = parser_service._PUBLIC_SUFFIX_EXTRACTOR
+    assert getattr(extractor, "suffix_list_urls", None) == ()
+    assert getattr(extractor, "fallback_to_snapshot", None) is True
+
+    def fail_if_network_lookup_attempted(*_args, **_kwargs):
+        raise AssertionError("network suffix list fetch should not be attempted")
+
+    monkeypatch.setattr(tldextract.suffix_list, "find_first_response", fail_if_network_lookup_attempted)
+
+    assert parse_ioc("example.com").indicator_type is IndicatorType.DOMAIN_NAME
+    assert parse_ioc("example.co.uk").indicator_type is IndicatorType.DOMAIN_NAME
+    assert parse_ioc("System.Management.Automation.AmsiUtils").indicator_type is None
+    assert parse_ioc("powershell.exe").indicator_type is None
 
 
 def test_hash_indicators_get_block_and_remediate_action():
@@ -124,6 +170,126 @@ def test_parse_bulk_text_includes_email_addresses_as_valid_indicators():
         IndicatorType.IP_ADDRESS,
         IndicatorType.DOMAIN_NAME,
     ]
+
+
+def test_parse_bulk_text_rejects_dotted_technical_identifiers_and_keeps_urls_valid():
+    indicators = parse_bulk_text(
+        "\n".join([
+            "System.Management.Automation.AmsiUtils",
+            "powershell.exe",
+            "hxxps://fine-work-team[.]com/6272",
+            "example.co.uk",
+        ])
+    )
+
+    by_value = {indicator.refanged_value: indicator for indicator in indicators}
+    assert by_value["System.Management.Automation.AmsiUtils"].valid is False
+    assert by_value["System.Management.Automation.AmsiUtils"].indicator_type is None
+    assert by_value["powershell.exe"].valid is False
+    assert by_value["powershell.exe"].indicator_type is None
+    assert by_value["https://fine-work-team.com/6272"].indicator_type is IndicatorType.URL
+    assert by_value["example.co.uk"].indicator_type is IndicatorType.DOMAIN_NAME
+
+
+def test_parse_bulk_text_representative_sample_counts_and_false_positive_regression():
+    raw_text = """
+,
+מצ"ב מזהים נוספים:
+
+כתובות URL
+
+hxxps://aisrael[.]org
+hxxps://fine-work-team[.]com/6272
+hxxps://gpurq.gravityzone[.]army/019f2a71-8c43-7b95-a6d2-3e8471f9c520
+hxxps://i.ibb.co/Q7yqNJpr/init-block.jpg
+
+מפתחות ומזהים טכניים
+
+System.Management.Automation.AmsiUtils
+amsiContext
+
+RC4 Key
+BWJFEesMEqRvjQbm
+
+XOR Key
+CG5doxgmBLh457ZH#7qJkmkIlR7EA^o%
+
+Native APIs
+
+VirtualAlloc
+CreateThread
+WaitForSingleObject
+InternetOpenUrlA
+InternetReadFile
+
+פרטי הרצה
+
+Hidden powershell.exe via StandardInput
+RWX memory allocation
+Reflective PE loading
+
+ערכי SHA 256
+
+3223177b69f173cb14a04079b0864f9fb91be6f1c05d872e48bedef912ee47b9
+f394e1affdb73433e181f2e1891bb143456c5f01efa670b6bb7fb549c7411e0c
+3b159b0827d00f20a3452c29138252c073d772438e44fae536c9dc9c9e0f7a63
+6d5947019387f4410168d07d1a7895a411a146b013bfbef39b6af6f82c1e7a43
+933904c10245ff7bfb9e2b9ea7875f6a73fbbc25267b5c5a8f311f3e38deb0aa
+126705afa300efcdab8d016f0c176f60ca592f017cb05c264aa0790c23c4f7f1
+936c5175046bd2a7dc0c368bafc7366105623a72b4a3578c7330782a7fee4bc0
+"""
+
+    indicators = parse_bulk_text(raw_text)
+    valid_indicators = [indicator for indicator in indicators if indicator.valid]
+
+    url_count = sum(1 for indicator in valid_indicators if indicator.indicator_type is IndicatorType.URL)
+    sha256_count = sum(1 for indicator in valid_indicators if indicator.indicator_type is IndicatorType.FILE_SHA256)
+    domain_count = sum(1 for indicator in valid_indicators if indicator.indicator_type is IndicatorType.DOMAIN_NAME)
+
+    assert url_count == 4
+    assert sha256_count == 7
+    assert domain_count == 0
+    assert all(indicator.refanged_value != "System.Management.Automation.AmsiUtils" for indicator in valid_indicators)
+    assert all(indicator.refanged_value != "powershell.exe" for indicator in valid_indicators)
+
+
+def test_prepare_text_csv_path_rejects_false_positive_domains_after_parsing():
+    csv_content = "\n".join([
+        "System.Management.Automation.AmsiUtils",
+        "powershell.exe",
+        "subdomain.example.com",
+        "hxxps://fine-work-team[.]com/6272",
+    ])
+
+    prepared = prepare_text_from_upload(csv_content.encode("utf-8"), "sample.csv")
+    indicators = parse_bulk_text(prepared)
+    by_value = {indicator.refanged_value: indicator for indicator in indicators}
+
+    assert by_value["System.Management.Automation.AmsiUtils"].indicator_type is None
+    assert by_value["powershell.exe"].indicator_type is None
+    assert by_value["subdomain.example.com"].indicator_type is IndicatorType.DOMAIN_NAME
+    assert by_value["https://fine-work-team.com/6272"].indicator_type is IndicatorType.URL
+
+
+def test_prepare_text_xlsx_path_rejects_false_positive_domains_after_parsing():
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.append(["System.Management.Automation.AmsiUtils"])
+    worksheet.append(["powershell.exe"])
+    worksheet.append(["gravityzone.army"])
+    worksheet.append(["hxxps://aisrael[.]org"])
+
+    buffer = BytesIO()
+    workbook.save(buffer)
+
+    prepared = prepare_text_from_upload(buffer.getvalue(), "sample.xlsx")
+    indicators = parse_bulk_text(prepared)
+    by_value = {indicator.refanged_value: indicator for indicator in indicators}
+
+    assert by_value["System.Management.Automation.AmsiUtils"].indicator_type is None
+    assert by_value["powershell.exe"].indicator_type is None
+    assert by_value["gravityzone.army"].indicator_type is IndicatorType.DOMAIN_NAME
+    assert by_value["https://aisrael.org"].indicator_type is IndicatorType.URL
 
 
 def test_parse_ioc_rejects_extremely_long_input_without_crashing():

@@ -18,29 +18,38 @@ const summaryCardsPath = resolve(process.cwd(), 'src/components/SummaryCards.jsx
 const appStylesPath = resolve(process.cwd(), 'src/styles/app.css')
 const analystPlaybookPath = resolve(process.cwd(), 'src/components/AnalystPlaybook.jsx')
 
-test('Detected Indicators controls keep expected wrapper classes for split clipboard actions', () => {
+test('Detected Indicators controls use chip filters and a unified copy action', () => {
   const componentSource = readFileSync(indicatorResultsPath, 'utf8')
 
   assert.equal(componentSource.includes('className="indicator-controls"'), true)
   assert.equal(componentSource.includes('className="indicator-mode-toggle"'), true)
-  assert.equal(componentSource.includes('className="copy-all-button"'), true)
-  assert.equal(componentSource.includes('Copy IOCs Handled by Us'), true)
-  assert.equal(componentSource.includes('Copy IOCs for Customer Action'), true)
+  assert.equal(componentSource.includes('className="indicator-copy-controls"'), true)
+  assert.equal(componentSource.includes('className="indicator-copy-chip-row"'), true)
+  assert.equal(componentSource.includes('ioc-filter-chip${isSelected ? \' active\' : \'\'}'), true)
+  assert.equal(componentSource.includes('className="copy-selected-button"'), true)
+  assert.equal(componentSource.includes('Copy Selected IOCs'), true)
+  assert.equal(componentSource.includes('Handled by Us'), false)
+  assert.equal(componentSource.includes('Customer Action Required'), false)
 })
 
-test('Detected Indicators copy actions use grouped handling formatter and keep per-group copy helper', () => {
+test('Detected Indicators copy actions use selected chip state and reset defaults on new data', () => {
   const componentSource = readFileSync(indicatorResultsPath, 'utf8')
 
-  assert.equal(componentSource.includes("buildHandlingCopyPayload(groupedIndicators, displayMode, workflowMode, 'handledByUs')"), true)
-  assert.equal(componentSource.includes("buildHandlingCopyPayload(groupedIndicators, displayMode, workflowMode, 'customerAction')"), true)
-  assert.equal(componentSource.includes('buildGroupCopyPayload(group, displayMode)'), true)
+  assert.equal(componentSource.includes('const [selectedCopyFilterKeys, setSelectedCopyFilterKeys] = useState(() => getDefaultSelectedIndicatorCopyKeys(workflowMode, visibleCopyFilters))'), true)
+  assert.equal(componentSource.includes('setSelectedCopyFilterKeys(getDefaultSelectedIndicatorCopyKeys(workflowMode, visibleCopyFilters))'), true)
+  assert.equal(componentSource.includes('buildSelectedIndicatorCopyPayload(groupedIndicators, displayMode, selectedCopyFilterKeys)'), true)
+  assert.equal(componentSource.includes('splitIndicatorGroupsByHandling'), false)
+  assert.equal(componentSource.includes('buildHandlingCopyPayload'), false)
+  assert.equal(componentSource.includes('copySingleGroup'), false)
 })
 
 test('responsive control wrapper styles exist for clean wrapping on mobile', () => {
   const cssSource = readFileSync(appStylesPath, 'utf8')
 
   assert.equal(cssSource.includes('.indicator-controls {'), true)
-  assert.equal(cssSource.includes('.copy-all-button {'), true)
+  assert.equal(cssSource.includes('.indicator-copy-controls {'), true)
+  assert.equal(cssSource.includes('.indicator-copy-chip-row {'), true)
+  assert.equal(cssSource.includes('.copy-selected-button {'), true)
   assert.equal(cssSource.includes('@media (max-width: 720px)'), true)
 })
 
@@ -121,6 +130,9 @@ test('Control panel renders CrowdStrike severity and description configuration',
 
   assert.equal(source.includes('id="crowdstrikeSeverity"'), true)
   assert.equal(source.includes('id="crowdstrikeDescription"'), true)
+  assert.equal(source.includes('id="crowdstrikeDomainExportToggle"'), true)
+  assert.equal(source.includes('Include domains in CrowdStrike export'), true)
+  assert.equal(source.includes('onIncludeDomainsInCrowdStrikeExportChange'), true)
   assert.equal(source.includes('onCrowdStrikeSeverityChange'), true)
   assert.equal(source.includes('onCrowdStrikeDescriptionChange'), true)
   assert.equal(source.includes('onValueChange={onCrowdStrikeSeverityChange}'), true)
@@ -286,11 +298,11 @@ test('Detected Indicators render order stays between Detection Summary and workf
 test('Indicator copy affordances remain available', () => {
   const source = readFileSync(indicatorResultsPath, 'utf8')
 
-  assert.equal(source.includes('Copy IOCs Handled by Us'), true)
-  assert.equal(source.includes('Copy IOCs for Customer Action'), true)
-  assert.equal(source.includes('onClick={copyHandledByUsIndicators}'), true)
-  assert.equal(source.includes('onClick={copyCustomerActionIndicators}'), true)
-  assert.equal(source.includes('onClick={() => copySingleGroup(group)}'), true)
+  assert.equal(source.includes('Copy Selected IOCs'), true)
+  assert.equal(source.includes('aria-label="Filter IOC types to copy"'), true)
+  assert.equal(source.includes('aria-pressed={isSelected}'), true)
+  assert.equal(source.includes('onClick={copySelectedIndicators}'), true)
+  assert.equal(source.includes('group-copy-button'), false)
 })
 
 test('Detected indicator groups use per-group animated panels with aria-hidden state', () => {
@@ -439,6 +451,26 @@ test('App preserves existing export handlers while moving CrowdStrike controls t
   assert.equal(source.includes('const handleQradarExport = () => {'), true)
   assert.equal(source.includes('exportCrowdStrikeBlockingCsv'), true)
   assert.equal(source.includes('exportQradarCsv'), true)
+})
+
+test('App keeps CrowdStrike include-domains toggle as export-only state and resets it on clear', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes('const [includeDomainsInCrowdStrikeExport, setIncludeDomainsInCrowdStrikeExport] = useState(false)'), true)
+  assert.equal(source.includes('includeDomains: includeDomainsInCrowdStrikeExport'), true)
+  assert.equal(source.includes('onIncludeDomainsInCrowdStrikeExportChange={setIncludeDomainsInCrowdStrikeExport}'), true)
+  assert.equal(source.includes('setIncludeDomainsInCrowdStrikeExport(false)'), true)
+})
+
+test('copy chip selection stays independent from CrowdStrike export configuration', () => {
+  const appSource = readFileSync(appPath, 'utf8')
+  const componentSource = readFileSync(indicatorResultsPath, 'utf8')
+
+  assert.equal(appSource.includes('workflowMode={displayedWorkflowPresentation.mode}'), true)
+  assert.equal(appSource.includes('includeDomainsInCrowdStrikeExport={includeDomainsInCrowdStrikeExport}'), true)
+  assert.equal(appSource.includes('<IndicatorResults'), true)
+  assert.equal(appSource.includes('workflowMode={displayedWorkflowPresentation.mode}'), true)
+  assert.equal(componentSource.includes('includeDomainsInCrowdStrikeExport'), false)
 })
 
 test('App preserves Campaign Name state across workflow switching', () => {

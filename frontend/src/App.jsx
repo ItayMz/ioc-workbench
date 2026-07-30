@@ -125,6 +125,7 @@ function App() {
   const [workflowMode, setWorkflowMode] = useState(WORKFLOW_MODE.DEFENDER)
   const [crowdStrikeSeverity, setCrowdStrikeSeverity] = useState(CROWDSTRIKE_DEFAULT_SEVERITY)
   const [crowdStrikeDescription, setCrowdStrikeDescription] = useState(() => getInitialCrowdStrikeDescription())
+  const [includeDomainsInCrowdStrikeExport, setIncludeDomainsInCrowdStrikeExport] = useState(false)
   const [toast, setToast] = useState(null)
   const [exportSuccessBanner, setExportSuccessBanner] = useState(null)
   const [isExportBannerClosing, setIsExportBannerClosing] = useState(false)
@@ -160,7 +161,9 @@ function App() {
   const detectedIndicators = getDetectedIndicators(parseResult?.indicators)
   const showIndicatorResults = Boolean(parseResult) && detectedIndicators.length > 0 && !isProcessingInputs
   const crowdStrikeCampaignName = campaignName || detectedCampaignName || ''
-  const crowdStrikeBlockingEligibleCount = getCrowdStrikeBlockingEligibleCount(parseResult?.indicators)
+  const crowdStrikeBlockingEligibleCount = getCrowdStrikeBlockingEligibleCount(parseResult?.indicators, {
+    includeDomains: includeDomainsInCrowdStrikeExport,
+  })
   const qradarEligibleCount = getQradarEligibleCount(parseResult?.indicators)
   const crowdStrikeExportDisabled = isDefenderExporting || crowdStrikeBlockingEligibleCount === 0
   const qradarExportDisabled = isDefenderExporting || qradarEligibleCount === 0
@@ -501,6 +504,7 @@ function App() {
     const exported = exportCrowdStrikeBlockingCsv(parseResult?.indicators, {
       severity: crowdStrikeSeverity,
       description: crowdStrikeDescription,
+      includeDomains: includeDomainsInCrowdStrikeExport,
       campaignName: crowdStrikeCampaignName,
     })
 
@@ -553,6 +557,7 @@ function App() {
     lookbackRefreshInFlightRef.current = false
     setIsLookbackRefreshing(false)
     setCrowdStrikeSeverity(CROWDSTRIKE_DEFAULT_SEVERITY)
+    setIncludeDomainsInCrowdStrikeExport(false)
     setWorkflowMode(WORKFLOW_MODE.DEFENDER)
     setDisplayedWorkflowMode(WORKFLOW_MODE.DEFENDER)
     setWorkflowTransitionPhase('in')
@@ -872,8 +877,10 @@ function App() {
         showDefenderControls={displayedWorkflowPresentation.isDefender}
         crowdStrikeSeverity={crowdStrikeSeverity}
         crowdStrikeDescription={crowdStrikeDescription}
+        includeDomainsInCrowdStrikeExport={includeDomainsInCrowdStrikeExport}
         onCrowdStrikeSeverityChange={handleCrowdStrikeSeverityChange}
         onCrowdStrikeDescriptionChange={setCrowdStrikeDescription}
+        onIncludeDomainsInCrowdStrikeExportChange={setIncludeDomainsInCrowdStrikeExport}
         crowdStrikeExportDisabled={crowdStrikeExportDisabled}
         defenderExportNotice={defenderExportNotice}
         workflowTransitionPhase={workflowTransitionPhase}
@@ -905,6 +912,7 @@ function App() {
             exportEligibility={!displayedWorkflowPresentation.isDefender ? {
               crowdStrikeBlockingEligible: crowdStrikeBlockingEligibleCount,
               qradarEligibleIps: qradarEligibleCount,
+              crowdStrikeIncludesDomains: includeDomainsInCrowdStrikeExport,
             } : null}
           />
           {showIndicatorResults && (

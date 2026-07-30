@@ -9,6 +9,10 @@ function SummaryCards({ summary, exportEligibility = null }) {
 
   const crowdStrikeExportCount = exportEligibility?.crowdStrikeBlockingEligible || 0
   const crowdStrikeExportLabel = crowdStrikeExportCount === 1 ? 'indicator' : 'indicators'
+  const crowdStrikeIncludesDomains = Boolean(exportEligibility?.crowdStrikeIncludesDomains)
+  const crowdStrikeTypeScope = crowdStrikeIncludesDomains
+    ? 'IPv4, DomainName, MD5, and SHA256'
+    : 'IPv4, MD5, and SHA256 only'
 
   return (
     <section className="card detection-summary" aria-live="polite">
@@ -58,7 +62,7 @@ function SummaryCards({ summary, exportEligibility = null }) {
             </article>
           </div>
           <p className="muted summary-note">
-            The CrowdStrike CSV export will contain {crowdStrikeExportCount} {crowdStrikeExportLabel} (IPv4, MD5, and SHA256 only). All remaining indicators are included in the Advanced Event Search query only.
+            The CrowdStrike CSV export will contain {crowdStrikeExportCount} {crowdStrikeExportLabel} ({crowdStrikeTypeScope}). All remaining indicators are included in the Advanced Event Search query only.
           </p>
         </>
       )}

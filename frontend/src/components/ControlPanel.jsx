@@ -36,8 +36,10 @@ function ControlPanel({
   showDefenderControls,
   crowdStrikeSeverity,
   crowdStrikeDescription,
+  includeDomainsInCrowdStrikeExport,
   onCrowdStrikeSeverityChange,
   onCrowdStrikeDescriptionChange,
+  onIncludeDomainsInCrowdStrikeExportChange,
   crowdStrikeExportDisabled,
   defenderExportNotice,
   workflowTransitionPhase,
@@ -295,6 +297,28 @@ function ControlPanel({
               placeholder="Optional description applied to every exported row"
               disabled={isProcessingInputs}
             />
+          </div>
+
+          <div className="control-row control-row-column crowdstrike-domain-export-row">
+            <div className="crowdstrike-domain-export-header">
+              <label className="field-label" htmlFor="crowdstrikeDomainExportToggle">
+                Include domains in CrowdStrike export
+              </label>
+              <button
+                id="crowdstrikeDomainExportToggle"
+                type="button"
+                role="switch"
+                aria-checked={includeDomainsInCrowdStrikeExport}
+                className={`crowdstrike-domain-export-toggle${includeDomainsInCrowdStrikeExport ? ' enabled' : ''}`}
+                onClick={() => onIncludeDomainsInCrowdStrikeExportChange(!includeDomainsInCrowdStrikeExport)}
+                disabled={isProcessingInputs}
+              >
+                {includeDomainsInCrowdStrikeExport ? 'ON' : 'OFF'}
+              </button>
+            </div>
+            <p className="muted crowdstrike-domain-export-note">
+              Domains are excluded by default. Enable this option only when domain indicators should also be imported into CrowdStrike.
+            </p>
           </div>
         </>
       )}

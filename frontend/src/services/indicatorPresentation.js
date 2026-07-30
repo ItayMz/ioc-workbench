@@ -10,10 +10,25 @@ export const INDICATOR_WORKFLOW_MODE = {
   CROWDSTRIKE: 'crowdstrike',
 }
 
-const DEFENDER_HANDLED_LABELS = new Set(['IPv4', 'IPv6', 'Domains', 'URLs', 'MD5', 'SHA1', 'SHA256'])
-const DEFENDER_CUSTOMER_LABELS = new Set(['Sender Email Addresses'])
-const CROWDSTRIKE_HANDLED_LABELS = new Set(['IPv4', 'MD5', 'SHA256'])
-const CROWDSTRIKE_CUSTOMER_LABELS = new Set(['Domains', 'URLs', 'Sender Email Addresses'])
+export const INDICATOR_COPY_FILTER_ORDER = [
+  { key: 'ipv4', label: 'IPv4', groupLabel: 'IPv4' },
+  { key: 'ipv6', label: 'IPv6', groupLabel: 'IPv6' },
+  { key: 'domain', label: 'Domain', groupLabel: 'Domains' },
+  { key: 'url', label: 'URL', groupLabel: 'URLs' },
+  { key: 'md5', label: 'MD5', groupLabel: 'MD5' },
+  { key: 'sha1', label: 'SHA1', groupLabel: 'SHA1' },
+  { key: 'sha256', label: 'SHA256', groupLabel: 'SHA256' },
+  { key: 'senderEmail', label: 'Email', groupLabel: 'Sender Email Addresses' },
+]
+
+const DEFAULT_SELECTED_COPY_FILTER_KEYS = {
+  [INDICATOR_WORKFLOW_MODE.DEFENDER]: new Set(['ipv4', 'ipv6', 'domain', 'url', 'md5', 'sha1', 'sha256']),
+  [INDICATOR_WORKFLOW_MODE.CROWDSTRIKE]: new Set(['ipv4', 'md5', 'sha256']),
+}
+
+const COPY_FILTER_KEY_BY_GROUP_LABEL = new Map(
+  INDICATOR_COPY_FILTER_ORDER.map((filterDefinition) => [filterDefinition.groupLabel, filterDefinition.key]),
+)
 
 const GROUP_DEFINITIONS = [
   { label: 'MD5', types: ['filemd5', 'md5'] },
@@ -34,6 +49,17 @@ function normalizeIndicatorType(value) {
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
+}
+
+function normalizeCopyFilterKey(value) {
+  return String(value || '').trim()
+}
+
+function normalizeWorkflowMode(value) {
+  const normalized = String(value || '').trim().toLowerCase()
+  return Object.values(INDICATOR_WORKFLOW_MODE).includes(normalized)
+    ? normalized
+    : INDICATOR_WORKFLOW_MODE.DEFENDER
 }
 
 function hasKnownType(ioc) {
@@ -104,57 +130,32 @@ export function toggleGroupExpanded(expandedGroups, groupLabel) {
   }
 }
 
-export function buildGroupCopyPayload(group, mode) {
-  return getGroupValues(group, mode).join('\n')
+export function getVisibleIndicatorCopyFilters(groups) {
+  const visibleGroupLabels = new Set((groups || []).map((group) => group.label))
+
+  return INDICATOR_COPY_FILTER_ORDER.filter((filterDefinition) => visibleGroupLabels.has(filterDefinition.groupLabel))
 }
 
-function getWorkflowLabelRules(workflowMode) {
-  if (workflowMode === INDICATOR_WORKFLOW_MODE.CROWDSTRIKE) {
-    return {
-      handled: CROWDSTRIKE_HANDLED_LABELS,
-      customer: CROWDSTRIKE_CUSTOMER_LABELS,
-    }
-  }
+export function getDefaultSelectedIndicatorCopyKeys(workflowMode, visibleCopyFilters) {
+  const normalizedWorkflowMode = normalizeWorkflowMode(workflowMode)
+  const visibleKeys = new Set((visibleCopyFilters || []).map((filterDefinition) => normalizeCopyFilterKey(filterDefinition.key)))
+  const defaultKeys = DEFAULT_SELECTED_COPY_FILTER_KEYS[normalizedWorkflowMode]
 
-  return {
-    handled: DEFENDER_HANDLED_LABELS,
-    customer: DEFENDER_CUSTOMER_LABELS,
-  }
+  return INDICATOR_COPY_FILTER_ORDER
+    .map((filterDefinition) => filterDefinition.key)
+    .filter((key) => defaultKeys.has(key) && visibleKeys.has(key))
 }
 
-export function splitIndicatorGroupsByHandling(groups, workflowMode = INDICATOR_WORKFLOW_MODE.DEFENDER) {
-  const { handled, customer } = getWorkflowLabelRules(workflowMode)
-  const handledByUs = []
-  const customerAction = []
-  const investigationOnly = []
-
-  for (const group of groups || []) {
-    if (handled.has(group.label)) {
-      handledByUs.push(group)
-      continue
-    }
-
-    if (customer.has(group.label)) {
-      customerAction.push(group)
-      continue
-    }
-
-    investigationOnly.push(group)
-  }
-
-  return {
-    handledByUs,
-    customerAction,
-    investigationOnly,
-  }
-}
-
-export function buildHandlingCopyPayload(groups, mode, workflowMode, target) {
-  const split = splitIndicatorGroupsByHandling(groups, workflowMode)
-  const sourceGroups = target === 'customerAction' ? split.customerAction : split.handledByUs
+export function buildSelectedIndicatorCopyPayload(groups, mode, selectedCopyFilterKeys) {
+  const selectedKeys = new Set((selectedCopyFilterKeys || []).map((key) => normalizeCopyFilterKey(key)))
   const groupBlocks = []
 
-  for (const group of sourceGroups) {
+  for (const group of groups || []) {
+    const copyFilterKey = COPY_FILTER_KEY_BY_GROUP_LABEL.get(group.label)
+    if (!copyFilterKey || !selectedKeys.has(copyFilterKey)) {
+      continue
+    }
+
     const values = getGroupValues(group, mode).filter(Boolean)
     if (!values.length) {
       continue
@@ -164,14 +165,6 @@ export function buildHandlingCopyPayload(groups, mode, workflowMode, target) {
   }
 
   return groupBlocks.join('\n\n')
-}
-
-export function getGroupCopySuccessMessage(groupLabel, count) {
-  return `Copied ${count} ${groupLabel}.`
-}
-
-export function getHandlingCopySuccessMessage(totalCount, handlingLabel) {
-  return `Copied ${totalCount} indicators for ${handlingLabel}.`
 }
 
 export function groupDetectedIndicatorsByType(detectedIndicators) {

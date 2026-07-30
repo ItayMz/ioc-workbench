@@ -3,10 +3,13 @@ import io
 import re
 from io import BytesIO
 from ipaddress import ip_address
+from typing import Final
 from zipfile import BadZipFile
 
+import idna
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
+import tldextract
 
 from app.enums.action import Action
 from app.enums.category import Category
@@ -30,6 +33,60 @@ SEPARATORS = {",", ";", ":", "|", "(", ")", "[", "]", "{", "}"}
 MAX_LINE_LENGTH = 8192
 MAX_UPLOAD_FILE_SIZE_BYTES = 5 * 1024 * 1024
 MAX_RAW_TEXT_SIZE_BYTES = 5 * 1024 * 1024
+MAX_DOMAIN_LENGTH: Final[int] = 253
+
+_DOMAIN_LABEL_PATTERN = re.compile(r"[a-z0-9-]+")
+_PUBLIC_SUFFIX_EXTRACTOR = tldextract.TLDExtract(
+    suffix_list_urls=(),
+    fallback_to_snapshot=True,
+)
+
+
+def is_valid_domain_candidate(value: str) -> bool:
+    candidate = str(value or "").strip()
+    if not candidate:
+        return False
+
+    if "." not in candidate:
+        return False
+
+    if any(char.isspace() for char in candidate):
+        return False
+
+    if any(delimiter in candidate for delimiter in ("://", "/", "\\", "?", "#", "@", ":")):
+        return False
+
+    labels = candidate.split(".")
+    if len(labels) < 2:
+        return False
+
+    normalized_labels: list[str] = []
+    for label in labels:
+        if not label:
+            return False
+
+        try:
+            ascii_label = idna.encode(label, uts46=True).decode("ascii").lower()
+        except idna.IDNAError:
+            return False
+
+        if len(ascii_label) > 63:
+            return False
+
+        if ascii_label.startswith("-") or ascii_label.endswith("-"):
+            return False
+
+        if _DOMAIN_LABEL_PATTERN.fullmatch(ascii_label) is None:
+            return False
+
+        normalized_labels.append(ascii_label)
+
+    normalized_candidate = ".".join(normalized_labels)
+    if len(normalized_candidate) > MAX_DOMAIN_LENGTH:
+        return False
+
+    extracted = _PUBLIC_SUFFIX_EXTRACTOR(normalized_candidate)
+    return bool(extracted.domain and extracted.suffix)
 
 
 def validate_raw_text_size(raw_text: str | None) -> None:
@@ -215,7 +272,7 @@ def parse_ioc(value: str) -> ParsedIOC:
                 indicator_type = IndicatorType.URL
             elif re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", refanged_value):
                 indicator_type = IndicatorType.SENDER_EMAIL_ADDRESS
-            elif re.fullmatch(r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}", refanged_value):
+            elif is_valid_domain_candidate(refanged_value):
                 indicator_type = IndicatorType.DOMAIN_NAME
             else:
                 indicator_type = None

@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  buildHandlingCopyPayload,
-  buildGroupCopyPayload,
+  buildSelectedIndicatorCopyPayload,
   DETECTED_EMPTY_MESSAGE,
-  getHandlingCopySuccessMessage,
-  getGroupCopySuccessMessage,
+  getDefaultSelectedIndicatorCopyKeys,
   getDetectedIndicators,
   getInitialExpandedGroups,
   getIndicatorDisplayValue,
+  getVisibleIndicatorCopyFilters,
   INDICATOR_WORKFLOW_MODE,
   INDICATOR_COPY_ERROR_MESSAGE,
   groupDetectedIndicatorsByType,
-  splitIndicatorGroupsByHandling,
   INDICATOR_DISPLAY_MODE,
   syncExpandedGroups,
   toggleGroupExpanded,
@@ -29,8 +27,10 @@ function toGroupElementId(label) {
 function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.DEFENDER, onIocListCopied }) {
   const detected = useMemo(() => getDetectedIndicators(indicators), [indicators])
   const groupedIndicators = useMemo(() => groupDetectedIndicatorsByType(detected), [detected])
+  const visibleCopyFilters = useMemo(() => getVisibleIndicatorCopyFilters(groupedIndicators), [groupedIndicators])
   const [displayMode, setDisplayMode] = useState(INDICATOR_DISPLAY_MODE.ORIGINAL)
   const [expandedGroups, setExpandedGroups] = useState(() => getInitialExpandedGroups(groupedIndicators))
+  const [selectedCopyFilterKeys, setSelectedCopyFilterKeys] = useState(() => getDefaultSelectedIndicatorCopyKeys(workflowMode, visibleCopyFilters))
   const [copyToast, setCopyToast] = useState(null)
   const [largePanelPresence, setLargePanelPresence] = useState({})
   const [largePanelVisible, setLargePanelVisible] = useState({})
@@ -41,6 +41,10 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
   useEffect(() => {
     setExpandedGroups((current) => syncExpandedGroups(current, groupedIndicators))
   }, [groupedIndicators])
+
+  useEffect(() => {
+    setSelectedCopyFilterKeys(getDefaultSelectedIndicatorCopyKeys(workflowMode, visibleCopyFilters))
+  }, [workflowMode, visibleCopyFilters])
 
   useEffect(() => () => {
     if (toastTimerRef.current) {
@@ -214,30 +218,22 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
     }
   }
 
-  const {
-    handledByUs: handledByUsGroups,
-    customerAction: customerActionGroups,
-    investigationOnly: investigationOnlyGroups,
-  } = splitIndicatorGroupsByHandling(groupedIndicators, workflowMode)
-  const handledByUsCount = handledByUsGroups.reduce((acc, group) => acc + group.items.length, 0)
-  const customerActionCount = customerActionGroups.reduce((acc, group) => acc + group.items.length, 0)
-  const investigationOnlyCount = investigationOnlyGroups.reduce((acc, group) => acc + group.items.length, 0)
+  const toggleSelectedCopyFilter = (filterKey) => {
+    setSelectedCopyFilterKeys((current) => {
+      const nextKeys = new Set(current)
 
-  const copyHandledByUsIndicators = async () => {
-    const payload = buildHandlingCopyPayload(groupedIndicators, displayMode, workflowMode, 'handledByUs')
-    const copied = await copyText(payload)
+      if (nextKeys.has(filterKey)) {
+        nextKeys.delete(filterKey)
+      } else {
+        nextKeys.add(filterKey)
+      }
 
-    if (!copied) {
-      showToast(INDICATOR_COPY_ERROR_MESSAGE, 'error')
-      return
-    }
-
-    onIocListCopied?.()
-    showToast(getHandlingCopySuccessMessage(handledByUsCount, 'Handled by Us'), 'success')
+      return visibleCopyFilters.map((filterDefinition) => filterDefinition.key).filter((key) => nextKeys.has(key))
+    })
   }
 
-  const copyCustomerActionIndicators = async () => {
-    const payload = buildHandlingCopyPayload(groupedIndicators, displayMode, workflowMode, 'customerAction')
+  const copySelectedIndicators = async () => {
+    const payload = buildSelectedIndicatorCopyPayload(groupedIndicators, displayMode, selectedCopyFilterKeys)
     const copied = await copyText(payload)
 
     if (!copied) {
@@ -246,23 +242,11 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
     }
 
     onIocListCopied?.()
-    showToast(getHandlingCopySuccessMessage(customerActionCount, 'Customer Action Required'), 'success')
-  }
-
-  const copySingleGroup = async (group) => {
-    const payload = buildGroupCopyPayload(group, displayMode)
-    const copied = await copyText(payload)
-
-    if (!copied) {
-      showToast(INDICATOR_COPY_ERROR_MESSAGE, 'error')
-      return
-    }
-
-    onIocListCopied?.()
-    showToast(getGroupCopySuccessMessage(group.label, group.items.length), 'success')
+    showToast('Copied selected IOCs', 'success')
   }
 
   const groupedCount = groupedIndicators.reduce((acc, group) => acc + group.items.length, 0)
+  const hasSelectedCopyFilters = selectedCopyFilterKeys.length > 0
 
   return (
     <section className="card">
@@ -289,12 +273,34 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
           </button>
         </div>
 
-        <button type="button" className="copy-all-button" onClick={copyHandledByUsIndicators} disabled={!handledByUsCount}>
-          <Icon name="copy" className="inline-icon" /> Copy IOCs Handled by Us
-        </button>
-        <button type="button" className="copy-all-button" onClick={copyCustomerActionIndicators} disabled={!customerActionCount}>
-          <Icon name="copy" className="inline-icon" /> Copy IOCs for Customer Action
-        </button>
+        <div className="indicator-copy-controls">
+          <div className="indicator-copy-chip-row" role="group" aria-label="Filter IOC types to copy">
+            {visibleCopyFilters.map((filterDefinition) => {
+              const isSelected = selectedCopyFilterKeys.includes(filterDefinition.key)
+
+              return (
+                <button
+                  key={filterDefinition.key}
+                  type="button"
+                  className={`ioc-filter-chip${isSelected ? ' active' : ''}`}
+                  aria-pressed={isSelected}
+                  onClick={() => toggleSelectedCopyFilter(filterDefinition.key)}
+                >
+                  {filterDefinition.label}
+                </button>
+              )
+            })}
+          </div>
+
+          <button
+            type="button"
+            className="copy-selected-button"
+            onClick={copySelectedIndicators}
+            disabled={!hasSelectedCopyFilters}
+          >
+            <Icon name="copy" className="inline-icon" /> Copy Selected IOCs
+          </button>
+        </div>
       </div>
 
       {groupedIndicators.length ? (
@@ -319,16 +325,6 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
                   <span className={`indicator-chevron${isExpanded ? ' expanded' : ''}`} aria-hidden="true">▸</span>
                   <span className="indicator-group-title">{group.label}</span>
                   <span className="chip indicator-group-count">{group.items.length}</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="group-copy-button"
-                  title={`Copy ${group.label}`}
-                  aria-label={`Copy ${group.label}`}
-                  onClick={() => copySingleGroup(group)}
-                >
-                  <Icon name="copy" className="inline-icon" />
                 </button>
               </div>
 
@@ -355,53 +351,6 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
         </div>
       ) : (
         <p className="muted indicator-empty-state">{DETECTED_EMPTY_MESSAGE}</p>
-      )}
-
-      <div className="section-header indicator-subsection-header">
-        <h2>IOC Handling</h2>
-      </div>
-      <div className="ioc-handling-grid">
-        <section className="indicator-handling-card">
-          <div className="section-header indicator-handling-header">
-            <h3>Handled by Us</h3>
-            <span className="chip">{handledByUsCount} indicators</span>
-          </div>
-          {handledByUsGroups.length ? (
-            <ul className="indicator-handling-list">
-              {handledByUsGroups.map((group) => (
-                <li key={`handled-${group.label}`}>
-                  <strong>{group.label}:</strong> {group.items.length}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted">None for the selected workflow.</p>
-          )}
-        </section>
-
-        <section className="indicator-handling-card">
-          <div className="section-header indicator-handling-header">
-            <h3>Customer Action Required</h3>
-            <span className="chip">{customerActionCount} indicators</span>
-          </div>
-          {customerActionGroups.length ? (
-            <ul className="indicator-handling-list">
-              {customerActionGroups.map((group) => (
-                <li key={`customer-${group.label}`}>
-                  <strong>{group.label}:</strong> {group.items.length}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted">None for the selected workflow.</p>
-          )}
-        </section>
-      </div>
-
-      {investigationOnlyCount > 0 && (
-        <p className="muted indicator-investigation-note">
-          Investigation/search only: {investigationOnlyGroups.map((group) => `${group.label} (${group.items.length})`).join(', ')}.
-        </p>
       )}
 
       {copyToast && (
