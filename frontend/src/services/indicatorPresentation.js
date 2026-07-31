@@ -30,6 +30,10 @@ const COPY_FILTER_KEY_BY_GROUP_LABEL = new Map(
   INDICATOR_COPY_FILTER_ORDER.map((filterDefinition) => [filterDefinition.groupLabel, filterDefinition.key]),
 )
 
+export function getCopyFilterKeyForGroupLabel(groupLabel) {
+  return COPY_FILTER_KEY_BY_GROUP_LABEL.get(String(groupLabel || '')) || null
+}
+
 const GROUP_DEFINITIONS = [
   { label: 'MD5', types: ['filemd5', 'md5'] },
   { label: 'SHA1', types: ['filesha1', 'sha1'] },

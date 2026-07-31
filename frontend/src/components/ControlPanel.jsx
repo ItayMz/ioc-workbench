@@ -320,6 +320,18 @@ function ControlPanel({
               Domains are excluded by default. Enable this option only when domain indicators should also be imported into CrowdStrike.
             </p>
           </div>
+
+          <div className="info-message crowdstrike-eligibility-note" role="status" aria-live="polite">
+            <p className="crowdstrike-eligibility-note-title">
+              <Icon name="info" className="inline-icon" /> NOTE
+            </p>
+            <p className="crowdstrike-eligibility-note-body">
+              Only IPv4, MD5, and SHA256 indicators are eligible for the CrowdStrike monitoring/blocking CSV.
+            </p>
+            <p className="crowdstrike-eligibility-note-body">
+              Other detected indicator types remain available under Detected Indicators and are included in the Advanced Event Search query, but they will not appear in the CSV export.
+            </p>
+          </div>
         </>
       )}
 

@@ -37,10 +37,14 @@ test('Detected Indicators copy actions use selected chip state and reset default
 
   assert.equal(componentSource.includes('const [selectedCopyFilterKeys, setSelectedCopyFilterKeys] = useState(() => getDefaultSelectedIndicatorCopyKeys(workflowMode, visibleCopyFilters))'), true)
   assert.equal(componentSource.includes('setSelectedCopyFilterKeys(getDefaultSelectedIndicatorCopyKeys(workflowMode, visibleCopyFilters))'), true)
+  assert.equal(componentSource.includes('const [selectedCopyButtonCopied, setSelectedCopyButtonCopied] = useState(false)'), true)
+  assert.equal(componentSource.includes("selectedCopyButtonCopied ? '✓ Copied' : 'Copy Selected IOCs'"), true)
   assert.equal(componentSource.includes('buildSelectedIndicatorCopyPayload(groupedIndicators, displayMode, selectedCopyFilterKeys)'), true)
+  assert.equal(componentSource.includes('setSelectedCopyButtonCopied(true)'), true)
+  assert.equal(componentSource.includes('onIocListCopied?.()'), false)
   assert.equal(componentSource.includes('splitIndicatorGroupsByHandling'), false)
   assert.equal(componentSource.includes('buildHandlingCopyPayload'), false)
-  assert.equal(componentSource.includes('copySingleGroup'), false)
+  assert.equal(componentSource.includes('copySingleGroup'), true)
 })
 
 test('responsive control wrapper styles exist for clean wrapping on mobile', () => {
@@ -136,6 +140,15 @@ test('Control panel renders CrowdStrike severity and description configuration',
   assert.equal(source.includes('onCrowdStrikeSeverityChange'), true)
   assert.equal(source.includes('onCrowdStrikeDescriptionChange'), true)
   assert.equal(source.includes('onValueChange={onCrowdStrikeSeverityChange}'), true)
+})
+
+test('Control panel renders persistent CrowdStrike eligibility note with explicit IOC scope', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  assert.equal(source.includes('crowdstrike-eligibility-note'), true)
+  assert.equal(source.includes('NOTE'), true)
+  assert.equal(source.includes('Only IPv4, MD5, and SHA256 indicators are eligible for the CrowdStrike monitoring/blocking CSV.'), true)
+  assert.equal(source.includes('Other detected indicator types remain available under Detected Indicators and are included in the Advanced Event Search query, but they will not appear in the CSV export.'), true)
 })
 
 test('Themed select uses Radix portal and forced downward popper placement', () => {
@@ -302,7 +315,10 @@ test('Indicator copy affordances remain available', () => {
   assert.equal(source.includes('aria-label="Filter IOC types to copy"'), true)
   assert.equal(source.includes('aria-pressed={isSelected}'), true)
   assert.equal(source.includes('onClick={copySelectedIndicators}'), true)
-  assert.equal(source.includes('group-copy-button'), false)
+  assert.equal(source.includes('group-copy-button'), true)
+  assert.equal(source.includes('aria-label={`Copy ${group.label} indicators`}'), true)
+  assert.equal(source.includes('event.stopPropagation()'), true)
+  assert.equal(source.includes('ioc-filter-chip-check'), true)
 })
 
 test('Detected indicator groups use per-group animated panels with aria-hidden state', () => {
@@ -325,10 +341,12 @@ test('Detected indicator styles keep sibling cards independent and animate expan
 
   assert.equal(cssSource.includes('align-items: start;'), true)
   assert.equal(cssSource.includes('.indicator-group-panel {'), true)
-  assert.equal(cssSource.includes('grid-template-rows: 0fr;'), true)
+  assert.equal(cssSource.includes('max-height: 0;'), true)
+  assert.equal(cssSource.includes('contain: layout paint;'), true)
   assert.equal(cssSource.includes('.indicator-group-panel.expanded {'), true)
-  assert.equal(cssSource.includes('grid-template-rows: 1fr;'), true)
-  assert.equal(cssSource.includes('transition: grid-template-rows 200ms ease-in-out, opacity 200ms ease-in-out, transform 200ms ease-in-out;'), true)
+  assert.equal(cssSource.includes('max-height: var(--indicator-panel-max-height, 0px);'), true)
+  assert.equal(cssSource.includes('transition-property: max-height, opacity, transform;'), true)
+  assert.equal(cssSource.includes('transition-duration: 190ms;'), true)
   assert.equal(cssSource.includes('.indicator-group-panel-large {'), true)
   assert.equal(cssSource.includes('.indicator-group-panel-large .indicator-group-panel-inner {'), true)
   assert.equal(cssSource.includes('transition: opacity 160ms ease-out, transform 160ms ease-out;'), true)
@@ -417,7 +435,9 @@ test('App shows query copy toasts and uses export success banner for export conf
   const source = readFileSync(appPath, 'utf8')
   const bannerSource = readFileSync(exportSuccessBannerPath, 'utf8')
 
-  assert.equal(source.includes("✓ Query copied"), true)
+  assert.equal(source.includes("✓ Query copied"), false)
+  assert.equal(source.includes('onIocListCopied={() => {'), false)
+  assert.equal(source.includes('onQueryCopied={() => {'), false)
   assert.equal(source.includes('showExportSuccessBanner({'), true)
   assert.equal(source.includes("Microsoft Defender IOC CSV exported successfully"), true)
   assert.equal(source.includes("CrowdStrike IOC CSV exported successfully"), true)
@@ -565,7 +585,8 @@ test('parsing and clear flows are silent while copy/export confirmations remain'
 
   assert.equal(appSource.includes('✓ Parsing completed'), false)
   assert.equal(appSource.includes('✓ Clear completed'), false)
-  assert.equal(appSource.includes('✓ Query copied'), true)
+  assert.equal(appSource.includes('✓ Query copied'), false)
+  assert.equal(appSource.includes('onQueryCopied={() => {'), false)
   assert.equal(appSource.includes('showExportSuccessBanner({'), true)
 })
 

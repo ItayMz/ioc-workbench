@@ -919,27 +919,14 @@ function App() {
             <IndicatorResults
               indicators={parseResult.indicators}
               workflowMode={displayedWorkflowPresentation.mode}
-              onIocListCopied={() => {
-                showSuccessToast('✓ IOC list copied')
-              }}
             />
           )}
           <div key={displayedWorkflowPresentation.mode} className={`workflow-content-transition workflow-content-transition-${workflowTransitionPhase}`}>
             {displayedWorkflowPresentation.isDefender ? (
-              <KqlCards
-                queries={parseResult.kqlQueries}
-                onQueryCopied={() => {
-                  showSuccessToast('✓ Query copied')
-                }}
-              />
+              <KqlCards queries={parseResult.kqlQueries} />
             ) : (
               <>
-                <CrowdStrikeResults
-                  indicators={parseResult.indicators}
-                  onQueryCopied={() => {
-                    showSuccessToast('✓ Query copied')
-                  }}
-                />
+                <CrowdStrikeResults indicators={parseResult.indicators} />
                 <AdditionalInvestigationCard message={additionalInvestigationMessage} />
               </>
             )}

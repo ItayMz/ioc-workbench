@@ -763,6 +763,30 @@ button:disabled {
   font-size: 0.86rem;
 }
 
+.crowdstrike-eligibility-note {
+  margin-top: 0.8rem;
+}
+
+.crowdstrike-eligibility-note-title,
+.crowdstrike-eligibility-note-body {
+  margin: 0;
+}
+
+.crowdstrike-eligibility-note-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: #d8e9ff;
+}
+
+.crowdstrike-eligibility-note-body {
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.42;
+}
+
 .backend-status {
   padding: 0.7rem 0.95rem;
 }
@@ -861,12 +885,36 @@ button:disabled {
   min-height: 36px;
   display: inline-flex;
   align-items: center;
+  gap: 0.42rem;
   justify-content: center;
   border-radius: 999px;
   border-color: rgba(96, 165, 250, 0.28);
   background: rgba(10, 18, 33, 0.82);
   color: var(--muted);
   padding: 0.45rem 0.85rem;
+}
+
+.ioc-filter-chip-check {
+  width: 0.92rem;
+  height: 0.92rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  opacity: 0;
+}
+
+.ioc-filter-chip-check.visible {
+  opacity: 1;
+  border-color: rgba(147, 197, 253, 0.55);
+  background: rgba(30, 64, 175, 0.24);
+}
+
+.ioc-filter-chip-check-icon {
+  width: 0.72rem;
+  height: 0.72rem;
 }
 
 .ioc-filter-chip.active {
@@ -962,16 +1010,37 @@ button:disabled {
   margin-left: auto;
 }
 
+.group-copy-button {
+  flex: 0 0 auto;
+  min-height: 2.1rem;
+  min-width: 2.1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-color: rgba(96, 165, 250, 0.38);
+  background: rgba(10, 20, 36, 0.88);
+  padding: 0.3rem;
+}
+
+.group-copy-button.copied {
+  border-color: rgba(34, 197, 94, 0.62);
+  background: rgba(22, 101, 52, 0.72);
+  color: #dcfce7;
+}
+
 .indicator-group-panel {
-  display: grid;
-  grid-template-rows: 0fr;
+  max-height: 0;
   opacity: 0;
-  transform: translateY(-5px);
-  transition: grid-template-rows 200ms ease-in-out, opacity 200ms ease-in-out, transform 200ms ease-in-out;
+  transform: translateY(-4px);
+  overflow: hidden;
+  contain: layout paint;
+  transition-property: max-height, opacity, transform;
+  transition-duration: 190ms;
+  transition-timing-function: ease-out;
 }
 
 .indicator-group-panel.expanded {
-  grid-template-rows: 1fr;
+  max-height: var(--indicator-panel-max-height, 0px);
   opacity: 1;
   transform: translateY(0);
 }
@@ -983,10 +1052,11 @@ button:disabled {
 
 .indicator-group-panel-large {
   display: block;
-  grid-template-rows: none;
+  max-height: none;
   opacity: 1;
   transform: none;
   transition: none;
+  contain: layout;
 }
 
 .indicator-group-panel-large .indicator-group-panel-inner {

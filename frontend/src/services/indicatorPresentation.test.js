@@ -5,6 +5,7 @@ import {
   buildSelectedIndicatorCopyPayload,
   DETECTED_EMPTY_MESSAGE,
   getDefaultSelectedIndicatorCopyKeys,
+  getCopyFilterKeyForGroupLabel,
   getDetectedIndicators,
   getInitialExpandedGroups,
   getIndicatorDisplayValue,
@@ -211,4 +212,13 @@ test('copy payload omits groups with no selected chip or no values', () => {
 
   assert.equal(buildSelectedIndicatorCopyPayload(groups, INDICATOR_DISPLAY_MODE.REFANGED, ['url']), '')
   assert.equal(buildSelectedIndicatorCopyPayload(groups, INDICATOR_DISPLAY_MODE.REFANGED, ['sha256']), 'SHA256 (1):\n\nref-sha256')
+})
+
+test('group label to copy filter key mapping is stable for per-type copy actions', () => {
+  assert.equal(getCopyFilterKeyForGroupLabel('MD5'), 'md5')
+  assert.equal(getCopyFilterKeyForGroupLabel('SHA256'), 'sha256')
+  assert.equal(getCopyFilterKeyForGroupLabel('IPv4'), 'ipv4')
+  assert.equal(getCopyFilterKeyForGroupLabel('Domains'), 'domain')
+  assert.equal(getCopyFilterKeyForGroupLabel('Sender Email Addresses'), 'senderEmail')
+  assert.equal(getCopyFilterKeyForGroupLabel('Unknown Group'), null)
 })
