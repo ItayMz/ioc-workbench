@@ -1029,46 +1029,22 @@ button:disabled {
 }
 
 .indicator-group-panel {
-  max-height: 0;
   opacity: 0;
-  transform: translateY(-4px);
-  overflow: hidden;
-  contain: layout paint;
-  transition-property: max-height, opacity, transform;
-  transition-duration: 190ms;
+  transform: translateY(-6px);
+  transition-property: opacity, transform;
+  transition-duration: 160ms;
   transition-timing-function: ease-out;
+  pointer-events: none;
 }
 
-.indicator-group-panel.expanded {
-  max-height: var(--indicator-panel-max-height, 0px);
+.indicator-group-panel.visible {
   opacity: 1;
   transform: translateY(0);
+  pointer-events: auto;
 }
 
 .indicator-group-panel-inner {
   min-height: 0;
-  overflow: hidden;
-}
-
-.indicator-group-panel-large {
-  display: block;
-  max-height: none;
-  opacity: 1;
-  transform: none;
-  transition: none;
-  contain: layout;
-}
-
-.indicator-group-panel-large .indicator-group-panel-inner {
-  opacity: 0;
-  transform: translateY(-6px);
-  transition: opacity 160ms ease-out, transform 160ms ease-out;
-  will-change: opacity, transform;
-}
-
-.indicator-group-panel-large.indicator-group-panel-large-visible .indicator-group-panel-inner {
-  opacity: 1;
-  transform: translateY(0);
 }
 
 .indicator-group-list {

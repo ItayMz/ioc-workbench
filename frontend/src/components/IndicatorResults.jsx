@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   buildSelectedIndicatorCopyPayload,
   DETECTED_EMPTY_MESSAGE,
@@ -18,8 +18,7 @@ import {
 import Icon from './Icon.jsx'
 
 const TOAST_AUTO_HIDE_MS = 2200
-const INDICATOR_PANEL_FAST_PATH_THRESHOLD = 48
-const LARGE_PANEL_TRANSITION_MS = 160
+const GROUP_PANEL_TRANSITION_MS = 160
 const COPY_FEEDBACK_RESET_MS = 1000
 
 function toGroupElementId(label) {
@@ -36,15 +35,13 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
   const [selectedCopyButtonCopied, setSelectedCopyButtonCopied] = useState(false)
   const [groupCopiedByLabel, setGroupCopiedByLabel] = useState({})
   const [copyToast, setCopyToast] = useState(null)
-  const [largePanelPresence, setLargePanelPresence] = useState({})
-  const [largePanelVisible, setLargePanelVisible] = useState({})
-  const [smallPanelHeights, setSmallPanelHeights] = useState({})
+  const [groupPanelPresence, setGroupPanelPresence] = useState({})
+  const [groupPanelVisible, setGroupPanelVisible] = useState({})
   const toastTimerRef = useRef(null)
   const selectedCopyResetTimerRef = useRef(null)
   const groupCopyResetTimersRef = useRef({})
-  const largePanelExitTimersRef = useRef({})
-  const largePanelEnterFramesRef = useRef({})
-  const smallPanelInnerRefs = useRef({})
+  const groupPanelExitTimersRef = useRef({})
+  const groupPanelEnterFramesRef = useRef({})
 
   useEffect(() => {
     setExpandedGroups((current) => syncExpandedGroups(current, groupedIndicators))
@@ -81,16 +78,39 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
       return changed ? next : current
     })
 
-    setSmallPanelHeights((current) => {
+    setGroupPanelPresence((current) => {
       const next = {}
       let changed = false
 
-      for (const [label, height] of Object.entries(current)) {
+      for (const [label, present] of Object.entries(current)) {
         if (visibleLabels.has(label)) {
-          next[label] = height
+          next[label] = present
         } else {
           changed = true
-          delete smallPanelInnerRefs.current[label]
+
+          if (groupPanelExitTimersRef.current[label]) {
+            clearTimeout(groupPanelExitTimersRef.current[label])
+            delete groupPanelExitTimersRef.current[label]
+          }
+          if (groupPanelEnterFramesRef.current[label]) {
+            cancelAnimationFrame(groupPanelEnterFramesRef.current[label])
+            delete groupPanelEnterFramesRef.current[label]
+          }
+        }
+      }
+
+      return changed ? next : current
+    })
+
+    setGroupPanelVisible((current) => {
+      const next = {}
+      let changed = false
+
+      for (const [label, visible] of Object.entries(current)) {
+        if (visibleLabels.has(label)) {
+          next[label] = visible
+        } else {
+          changed = true
         }
       }
 
@@ -109,76 +129,30 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
       clearTimeout(timerId)
     })
 
-    Object.values(largePanelExitTimersRef.current).forEach((timerId) => {
+    Object.values(groupPanelExitTimersRef.current).forEach((timerId) => {
       clearTimeout(timerId)
     })
-    Object.values(largePanelEnterFramesRef.current).forEach((frameId) => {
+    Object.values(groupPanelEnterFramesRef.current).forEach((frameId) => {
       cancelAnimationFrame(frameId)
     })
   }, [])
 
   useEffect(() => {
-    const largeGroupLabels = new Set(
-      groupedIndicators
-        .filter((group) => group.items.length > INDICATOR_PANEL_FAST_PATH_THRESHOLD)
-        .map((group) => group.label),
-    )
-
-    setLargePanelPresence((current) => {
-      const next = {}
-      let changed = false
-
-      for (const [label, present] of Object.entries(current)) {
-        if (largeGroupLabels.has(label)) {
-          next[label] = present
-        } else {
-          changed = true
-
-          if (largePanelExitTimersRef.current[label]) {
-            clearTimeout(largePanelExitTimersRef.current[label])
-            delete largePanelExitTimersRef.current[label]
-          }
-          if (largePanelEnterFramesRef.current[label]) {
-            cancelAnimationFrame(largePanelEnterFramesRef.current[label])
-            delete largePanelEnterFramesRef.current[label]
-          }
-        }
-      }
-
-      return changed ? next : current
-    })
-
-    setLargePanelVisible((current) => {
-      const next = {}
-      let changed = false
-
-      for (const [label, visible] of Object.entries(current)) {
-        if (largeGroupLabels.has(label)) {
-          next[label] = visible
-        } else {
-          changed = true
-        }
-      }
-
-      return changed ? next : current
-    })
+    const transitionMs = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? 0
+      : GROUP_PANEL_TRANSITION_MS
 
     for (const group of groupedIndicators) {
-      const isLargeGroup = group.items.length > INDICATOR_PANEL_FAST_PATH_THRESHOLD
-      if (!isLargeGroup) {
-        continue
-      }
-
       const label = group.label
       const isExpanded = Boolean(expandedGroups[label])
 
       if (isExpanded) {
-        if (largePanelExitTimersRef.current[label]) {
-          clearTimeout(largePanelExitTimersRef.current[label])
-          delete largePanelExitTimersRef.current[label]
+        if (groupPanelExitTimersRef.current[label]) {
+          clearTimeout(groupPanelExitTimersRef.current[label])
+          delete groupPanelExitTimersRef.current[label]
         }
 
-        setLargePanelPresence((current) => {
+        setGroupPanelPresence((current) => {
           if (current[label]) {
             return current
           }
@@ -189,12 +163,12 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
           }
         })
 
-        if (largePanelEnterFramesRef.current[label]) {
-          cancelAnimationFrame(largePanelEnterFramesRef.current[label])
+        if (groupPanelEnterFramesRef.current[label]) {
+          cancelAnimationFrame(groupPanelEnterFramesRef.current[label])
         }
 
-        largePanelEnterFramesRef.current[label] = requestAnimationFrame(() => {
-          setLargePanelVisible((current) => {
+        groupPanelEnterFramesRef.current[label] = requestAnimationFrame(() => {
+          setGroupPanelVisible((current) => {
             if (current[label]) {
               return current
             }
@@ -205,13 +179,18 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
             }
           })
 
-          delete largePanelEnterFramesRef.current[label]
+          delete groupPanelEnterFramesRef.current[label]
         })
 
         continue
       }
 
-      setLargePanelVisible((current) => {
+      if (groupPanelEnterFramesRef.current[label]) {
+        cancelAnimationFrame(groupPanelEnterFramesRef.current[label])
+        delete groupPanelEnterFramesRef.current[label]
+      }
+
+      setGroupPanelVisible((current) => {
         if (!current[label]) {
           return current
         }
@@ -222,12 +201,12 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
         }
       })
 
-      if (largePanelExitTimersRef.current[label]) {
-        clearTimeout(largePanelExitTimersRef.current[label])
+      if (groupPanelExitTimersRef.current[label]) {
+        clearTimeout(groupPanelExitTimersRef.current[label])
       }
 
-      largePanelExitTimersRef.current[label] = setTimeout(() => {
-        setLargePanelPresence((current) => {
+      groupPanelExitTimersRef.current[label] = setTimeout(() => {
+        setGroupPanelPresence((current) => {
           if (!current[label]) {
             return current
           }
@@ -237,7 +216,7 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
           return next
         })
 
-        setLargePanelVisible((current) => {
+        setGroupPanelVisible((current) => {
           if (!Object.hasOwn(current, label)) {
             return current
           }
@@ -247,35 +226,10 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
           return next
         })
 
-        delete largePanelExitTimersRef.current[label]
-      }, LARGE_PANEL_TRANSITION_MS)
+        delete groupPanelExitTimersRef.current[label]
+      }, transitionMs)
     }
   }, [groupedIndicators, expandedGroups])
-
-  useLayoutEffect(() => {
-    for (const group of groupedIndicators) {
-      if (group.items.length > INDICATOR_PANEL_FAST_PATH_THRESHOLD) {
-        continue
-      }
-
-      const node = smallPanelInnerRefs.current[group.label]
-      if (!node) {
-        continue
-      }
-
-      const measuredHeight = Math.ceil(node.scrollHeight)
-      setSmallPanelHeights((current) => {
-        if (current[group.label] === measuredHeight) {
-          return current
-        }
-
-        return {
-          ...current,
-          [group.label]: measuredHeight,
-        }
-      })
-    }
-  }, [groupedIndicators, displayMode])
 
   const showToast = (message, tone) => {
     if (toastTimerRef.current) {
@@ -367,26 +321,6 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
     }, COPY_FEEDBACK_RESET_MS)
   }
 
-  const bindSmallPanelInnerRef = (groupLabel, node) => {
-    if (!node) {
-      return
-    }
-
-    smallPanelInnerRefs.current[groupLabel] = node
-
-    const measuredHeight = Math.ceil(node.scrollHeight)
-    setSmallPanelHeights((current) => {
-      if (current[groupLabel] === measuredHeight) {
-        return current
-      }
-
-      return {
-        ...current,
-        [groupLabel]: measuredHeight,
-      }
-    })
-  }
-
   const groupedCount = groupedIndicators.reduce((acc, group) => acc + group.items.length, 0)
   const hasSelectedCopyFilters = selectedCopyFilterKeys.length > 0
 
@@ -454,11 +388,9 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
           {groupedIndicators.map((group) => {
             const groupElementId = toGroupElementId(group.label)
             const isExpanded = Boolean(expandedGroups[group.label])
-            const useFastPanelPath = group.items.length > INDICATOR_PANEL_FAST_PATH_THRESHOLD
-            const shouldRenderFastPanel = Boolean(largePanelPresence[group.label]) || isExpanded
-            const isFastPanelVisible = Boolean(largePanelVisible[group.label])
+            const shouldRenderPanel = Boolean(groupPanelPresence[group.label]) || isExpanded
+            const isPanelVisible = Boolean(groupPanelVisible[group.label])
             const groupCopied = Boolean(groupCopiedByLabel[group.label])
-            const smallPanelMaxHeight = smallPanelHeights[group.label] || 0
 
             return (
               <section className={`indicator-group${isExpanded ? ' expanded' : ''}`} key={group.label}>
@@ -487,17 +419,13 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
                   </button>
                 </div>
 
-                {(!useFastPanelPath || shouldRenderFastPanel) && (
+                {shouldRenderPanel && (
                   <div
                     id={groupElementId}
-                    className={`indicator-group-panel${useFastPanelPath ? ' indicator-group-panel-large' : ''}${!useFastPanelPath && isExpanded ? ' expanded' : ''}${useFastPanelPath && isFastPanelVisible ? ' indicator-group-panel-large-visible' : ''}`}
+                    className={`indicator-group-panel${isPanelVisible ? ' visible' : ''}`}
                     aria-hidden={!isExpanded}
-                    style={!useFastPanelPath ? { '--indicator-panel-max-height': `${smallPanelMaxHeight}px` } : undefined}
                   >
-                    <div
-                      className="indicator-group-panel-inner"
-                      ref={!useFastPanelPath ? (node) => bindSmallPanelInnerRef(group.label, node) : undefined}
-                    >
+                    <div className="indicator-group-panel-inner">
                       <ul className="indicator-group-list">
                         {group.items.map((ioc, index) => (
                           <li key={`${ioc.refanged_value || ioc.original_value || group.label}-${index}`}>
