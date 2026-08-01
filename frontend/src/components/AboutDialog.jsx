@@ -43,6 +43,22 @@ function AboutDialog({ open, onClose }) {
           <h3>Developed by</h3>
           <p>Itay Mazor</p>
         </div>
+
+        <div className="about-section">
+          <h3>About the Author</h3>
+          <p>Designed and built by Itay Mazor.</p>
+          <p>SOC Analyst focused on practical Security Operations, workflow automation, and analyst-first tooling.</p>
+          <p className="muted">Explore the complete project case study, engineering decisions, and additional Security Operations projects.</p>
+          <a
+            className="footer-link-button about-author-link"
+            href="https://itay-portfolio-tau.vercel.app/"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Explore Itay Mazor's portfolio"
+          >
+            Explore Portfolio ↗
+          </a>
+        </div>
       </section>
     </div>
   )
