@@ -232,7 +232,7 @@ ioc-workbench/
 ## Backend
 
 ```bash
-python -m venv .venv
+python -m venv .venv or py -m venv .venv
 
 # Windows
 .venv\Scripts\activate
