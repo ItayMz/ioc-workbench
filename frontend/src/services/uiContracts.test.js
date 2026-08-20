@@ -154,6 +154,11 @@ test('Control panel renders persistent CrowdStrike eligibility note with explici
 test('Themed select uses Radix portal and forced downward popper placement', () => {
   const source = readFileSync(themedSelectPath, 'utf8')
 
+  assert.equal(source.includes('modal={false}'), false)
+  assert.equal(source.includes('const [open, setOpen] = useState(false)'), true)
+  assert.equal(source.includes('onOpenChange={handleOpenChange}'), true)
+  assert.equal(source.includes('document.body.removeAttribute(\'data-scroll-locked\')'), true)
+  assert.equal(source.includes("window.addEventListener('wheel', forwardWheelToDocument, { capture: true, passive: false })"), true)
   assert.equal(source.includes('<Select.Portal>'), true)
   assert.equal(source.includes('<Select.Content'), true)
   assert.equal(source.includes('position="popper"'), true)
