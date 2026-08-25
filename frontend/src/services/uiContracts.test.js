@@ -17,6 +17,7 @@ const appPath = resolve(process.cwd(), 'src/App.jsx')
 const summaryCardsPath = resolve(process.cwd(), 'src/components/SummaryCards.jsx')
 const appStylesPath = resolve(process.cwd(), 'src/styles/app.css')
 const analystPlaybookPath = resolve(process.cwd(), 'src/components/AnalystPlaybook.jsx')
+const aboutDialogPath = resolve(process.cwd(), 'src/components/AboutDialog.jsx')
 
 test('Detected Indicators controls use chip filters and a unified copy action', () => {
   const componentSource = readFileSync(indicatorResultsPath, 'utf8')
@@ -621,4 +622,184 @@ test('shared loading styles are centralized in app stylesheet', () => {
   assert.equal(source.includes('.loading-card {'), true)
   assert.equal(source.includes('.loading-spinner-row {'), true)
   assert.equal(source.includes('.loading-spinner {'), true)
+})
+
+test('KQL and CrowdStrike query copy failures surface user-facing error feedback', () => {
+  const kqlSource = readFileSync(kqlCardsPath, 'utf8')
+  const crowdStrikeSource = readFileSync(crowdStrikeQueryCardPath, 'utf8')
+
+  assert.equal(kqlSource.includes("const KQL_COPY_ERROR_MESSAGE = 'Unable to copy query. Please try again.'"), true)
+  assert.equal(kqlSource.includes('setCopyErrorVisible(true)'), true)
+  assert.equal(kqlSource.includes('className="copy-toast copy-toast-error"'), true)
+  assert.equal(kqlSource.includes('catch {'), true)
+
+  assert.equal(crowdStrikeSource.includes("const COPY_ERROR_MESSAGE = 'Unable to copy query. Please try again.'"), true)
+  assert.equal(crowdStrikeSource.includes('setCopyErrorVisible(true)'), true)
+  assert.equal(crowdStrikeSource.includes('className="copy-toast copy-toast-error"'), true)
+})
+
+test('copy-confirmation button feedback uses a standardized 1800ms duration', () => {
+  const indicatorResultsSource = readFileSync(indicatorResultsPath, 'utf8')
+  const kqlSource = readFileSync(kqlCardsPath, 'utf8')
+  const crowdStrikeSource = readFileSync(crowdStrikeQueryCardPath, 'utf8')
+
+  assert.equal(indicatorResultsSource.includes('const COPY_FEEDBACK_RESET_MS = 1800'), true)
+  assert.equal(kqlSource.includes('KQL_COPY_RESET_MS = 1800'), true)
+  assert.equal(crowdStrikeSource.includes('const COPY_RESET_MS = 1800'), true)
+})
+
+test('control rows wrap on narrow viewports without changing desktop layout', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+  const controlRowRule = cssSource.slice(cssSource.indexOf('.control-row {'), cssSource.indexOf('.control-row {') + 100)
+
+  assert.equal(controlRowRule.includes('display: flex;'), true)
+  assert.equal(controlRowRule.includes('flex-wrap: wrap;'), true)
+  assert.equal(controlRowRule.includes('gap: 0.75rem;'), true)
+})
+
+test('disabled export actions explain why when the reason is meaningful', () => {
+  const appSource = readFileSync(appPath, 'utf8')
+  const controlPanelSource = readFileSync(controlPanelPath, 'utf8')
+  const floatingExportBarSource = readFileSync(floatingExportBarPath, 'utf8')
+
+  assert.equal(appSource.includes("const crowdStrikeExportTitle = !isDefenderExporting && crowdStrikeBlockingEligibleCount === 0 ? 'No blockable IOCs detected.' : undefined"), true)
+  assert.equal(appSource.includes("const qradarExportTitle = !isDefenderExporting && qradarEligibleCount === 0 ? 'No IPv4 indicators are available for QRadar export.' : undefined"), true)
+  assert.equal(appSource.includes('exportTitle={defenderExportTitle}'), true)
+  assert.equal(appSource.includes('crowdStrikeExportTitle={crowdStrikeExportTitle}'), true)
+  assert.equal(appSource.includes('qradarExportTitle={qradarExportTitle}'), true)
+
+  assert.equal(controlPanelSource.includes('title={exportTitle}'), true)
+  assert.equal(controlPanelSource.includes('title={crowdStrikeExportTitle}'), true)
+  assert.equal(controlPanelSource.includes('title={secondaryExportTitle}'), true)
+
+  assert.equal(floatingExportBarSource.includes('title={crowdStrikeExportTitle}'), true)
+  assert.equal(floatingExportBarSource.includes('title={qradarExportTitle}'), true)
+})
+
+test('Copy Selected IOCs button explains why it is disabled', () => {
+  const source = readFileSync(indicatorResultsPath, 'utf8')
+
+  assert.equal(source.includes("title={!hasSelectedCopyFilters ? 'Select at least one IOC type' : undefined}"), true)
+})
+
+test('indicator disclosure chevron reuses the shared SVG icon system', () => {
+  const source = readFileSync(indicatorResultsPath, 'utf8')
+
+  assert.equal(source.includes('<Icon name="chevron-down" className="inline-icon" />'), true)
+  assert.equal(source.includes('▸'), false)
+})
+
+test('dismiss and remove controls reuse the shared close icon instead of a literal x', () => {
+  const controlPanelSource = readFileSync(controlPanelPath, 'utf8')
+  const exportSuccessBannerSource = readFileSync(exportSuccessBannerPath, 'utf8')
+
+  assert.equal(controlPanelSource.includes('className="file-chip-remove"'), true)
+  assert.equal(controlPanelSource.includes('<Icon name="close" className="inline-icon" />'), true)
+
+  assert.equal(exportSuccessBannerSource.includes('className="export-success-close"'), true)
+  assert.equal(exportSuccessBannerSource.includes('<Icon name="close" className="inline-icon" />'), true)
+})
+
+test('About dialog traps focus, focuses itself on open, and restores focus on close', () => {
+  const source = readFileSync(aboutDialogPath, 'utf8')
+
+  assert.equal(source.includes('previouslyFocusedElementRef.current = document.activeElement'), true)
+  assert.equal(source.includes('closeButtonRef.current?.focus()'), true)
+  assert.equal(source.includes("if (event.key !== 'Tab' || !dialogRef.current)"), true)
+  assert.equal(source.includes('previouslyFocusedElementRef.current?.focus?.()'), true)
+  assert.equal(source.includes('role="dialog"'), true)
+  assert.equal(source.includes('aria-modal="true"'), true)
+})
+
+test('header reads as application chrome rather than a content card', () => {
+  const appSource = readFileSync(appPath, 'utf8')
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  assert.equal(appSource.includes('<header className="top-header">'), true)
+  assert.equal(appSource.includes('<header className="top-header card">'), false)
+
+  const h1Rule = cssSource.slice(cssSource.indexOf('h1 {'), cssSource.indexOf('h1 {') + 80)
+  assert.equal(h1Rule.includes('font-size: 1.5rem;'), true)
+  assert.equal(h1Rule.includes('font-weight: 700;'), true)
+})
+
+test('workflow selector is a segmented control with per-workflow accent identity', () => {
+  const controlPanelSource = readFileSync(controlPanelPath, 'utf8')
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  assert.equal(controlPanelSource.includes('workflow-badge-button workflow-badge-button-defender'), true)
+  assert.equal(controlPanelSource.includes('workflow-badge-button workflow-badge-button-crowdstrike'), true)
+  assert.equal(cssSource.includes('.workflow-badge-button-defender.active {'), true)
+  assert.equal(cssSource.includes('.workflow-badge-button-crowdstrike.active {'), true)
+
+  const trackRule = cssSource.slice(cssSource.indexOf('.workflow-selector {'), cssSource.indexOf('.workflow-selector {') + 200)
+  assert.equal(trackRule.includes('border: 1px solid var(--border-subtle);'), true)
+  assert.equal(trackRule.includes('border-radius: var(--radius-control);'), true)
+})
+
+test('Analysis Options section has a quiet top divider instead of a nested card', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+  const rule = cssSource.slice(cssSource.indexOf('.analysis-options-heading-row {'), cssSource.indexOf('.analysis-options-heading-row {') + 150)
+
+  assert.equal(rule.includes('border-top: 1px solid var(--border-subtle);'), true)
+})
+
+test('Clear button is quiet at rest and strengthens on hover, focus, and active', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  assert.equal(cssSource.includes('border-color: rgba(248, 113, 113, 0.32);'), true)
+  assert.equal(cssSource.includes('button.button-clear:hover:not(:disabled) {'), true)
+  assert.equal(cssSource.includes('button.button-clear:focus-visible {'), true)
+  assert.equal(cssSource.includes('button.button-clear:active:not(:disabled) {'), true)
+})
+
+test('Summary metric values use tabular numerals without a monospace redesign', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+  const summaryValueRule = cssSource.slice(
+    cssSource.indexOf('.summary-item strong {'),
+    cssSource.indexOf('.summary-item strong {') + 150,
+  )
+
+  assert.equal(summaryValueRule.includes('font-variant-numeric: tabular-nums;'), true)
+  assert.equal(summaryValueRule.includes('Cascadia Code'), false)
+})
+
+test('KQL grid prefers a balanced two-column layout with no awkward lone trailing card', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  assert.equal(cssSource.includes('grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));'), true)
+  assert.equal(cssSource.includes('.kql-grid > :last-child:nth-child(odd) {'), true)
+})
+
+test('small icon-only controls skip hover lift while large buttons keep it', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+  const smallControlHoverRule = cssSource.slice(
+    cssSource.indexOf('.group-copy-button:hover:not(:disabled)'),
+    cssSource.indexOf('.group-copy-button:hover:not(:disabled)') + 300,
+  )
+
+  assert.equal(smallControlHoverRule.includes('.file-chip-remove:hover:not(:disabled)'), true)
+  assert.equal(smallControlHoverRule.includes('.export-success-close:hover:not(:disabled)'), true)
+  assert.equal(smallControlHoverRule.includes('.floating-export-back-to-top:hover:not(:disabled)'), true)
+  assert.equal(smallControlHoverRule.includes('transform: none;'), true)
+
+  const largeButtonHoverRule = cssSource.slice(
+    cssSource.indexOf('button:hover:not(:disabled) {'),
+    cssSource.indexOf('button:hover:not(:disabled) {') + 80,
+  )
+  assert.equal(largeButtonHoverRule.includes('transform: translateY(-1px);'), true)
+})
+
+test('floating export bar background is more opaque for legibility', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  assert.equal(cssSource.includes('background: rgba(8, 17, 31, 0.9);'), true)
+  assert.equal(cssSource.includes('background: linear-gradient(180deg, rgba(6, 17, 30, 0.94) 0%, rgba(5, 12, 22, 0.92) 100%);'), true)
+})
+
+test('selection states use the blue interaction accent instead of teal', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  assert.equal(cssSource.includes("background: rgba(45, 212, 191, 0.18);\n  color: #ecfffb;"), false)
+  assert.equal(cssSource.includes('.mode-toggle-button.active {\n  border-color: rgba(45, 212, 191'), false)
 })

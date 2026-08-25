@@ -2,14 +2,21 @@ import { useEffect, useRef, useState } from 'react'
 import Icon from './Icon.jsx'
 
 const COPY_RESET_MS = 1800
+const COPY_ERROR_HIDE_MS = 2200
+const COPY_ERROR_MESSAGE = 'Unable to copy query. Please try again.'
 
 function CrowdStrikeQueryCard({ queryData, onCopySuccess }) {
   const [copied, setCopied] = useState(false)
+  const [copyErrorVisible, setCopyErrorVisible] = useState(false)
   const resetTimerRef = useRef(null)
+  const copyErrorTimerRef = useRef(null)
 
   useEffect(() => () => {
     if (resetTimerRef.current) {
       clearTimeout(resetTimerRef.current)
+    }
+    if (copyErrorTimerRef.current) {
+      clearTimeout(copyErrorTimerRef.current)
     }
   }, [])
 
@@ -27,7 +34,15 @@ function CrowdStrikeQueryCard({ queryData, onCopySuccess }) {
         setCopied(false)
       }, COPY_RESET_MS)
     } catch {
-      // Browsers can block clipboard in non-secure contexts.
+      setCopyErrorVisible(true)
+
+      if (copyErrorTimerRef.current) {
+        clearTimeout(copyErrorTimerRef.current)
+      }
+
+      copyErrorTimerRef.current = setTimeout(() => {
+        setCopyErrorVisible(false)
+      }, COPY_ERROR_HIDE_MS)
     }
   }
 
@@ -44,6 +59,11 @@ function CrowdStrikeQueryCard({ queryData, onCopySuccess }) {
       </div>
       <p className="muted">Search all detected indicators in CrowdStrike Advanced Event Search.</p>
       <pre className="query-block query-block-single-line">{queryData.query}</pre>
+      {copyErrorVisible && (
+        <div className="copy-toast copy-toast-error" role="status" aria-live="polite">
+          {COPY_ERROR_MESSAGE}
+        </div>
+      )}
     </article>
   )
 }

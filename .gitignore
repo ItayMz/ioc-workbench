@@ -22,3 +22,6 @@ venv/
 # Windows
 Thumbs.db
 CODEX.md
+
+# Local Claude Code skills
+.claude/skills/

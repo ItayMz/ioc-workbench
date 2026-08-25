@@ -1,6 +1,51 @@
+import { useEffect, useRef } from 'react'
 import Icon from './Icon.jsx'
 
+const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])'
+
 function AboutDialog({ open, onClose }) {
+  const dialogRef = useRef(null)
+  const closeButtonRef = useRef(null)
+  const previouslyFocusedElementRef = useRef(null)
+
+  useEffect(() => {
+    if (!open) {
+      return undefined
+    }
+
+    previouslyFocusedElementRef.current = document.activeElement
+    closeButtonRef.current?.focus()
+
+    const handleKeyDown = (event) => {
+      if (event.key !== 'Tab' || !dialogRef.current) {
+        return
+      }
+
+      const focusableElements = Array.from(dialogRef.current.querySelectorAll(FOCUSABLE_SELECTOR))
+      if (!focusableElements.length) {
+        return
+      }
+
+      const firstElement = focusableElements[0]
+      const lastElement = focusableElements[focusableElements.length - 1]
+
+      if (event.shiftKey && document.activeElement === firstElement) {
+        event.preventDefault()
+        lastElement.focus()
+      } else if (!event.shiftKey && document.activeElement === lastElement) {
+        event.preventDefault()
+        firstElement.focus()
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      previouslyFocusedElementRef.current?.focus?.()
+    }
+  }, [open])
+
   if (!open) {
     return null
   }
@@ -12,6 +57,7 @@ function AboutDialog({ open, onClose }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="aboutTitle"
+        ref={dialogRef}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="about-header-row">
@@ -20,7 +66,7 @@ function AboutDialog({ open, onClose }) {
             <h2 id="aboutTitle"><Icon name="about" className="inline-icon" /> IOC Workbench</h2>
             <p className="muted">Version 1.3</p>
           </div>
-          <button type="button" className="about-close-button" onClick={onClose} aria-label="Close">
+          <button type="button" className="about-close-button" onClick={onClose} aria-label="Close" ref={closeButtonRef}>
             <Icon name="close" className="inline-icon" />
           </button>
         </div>

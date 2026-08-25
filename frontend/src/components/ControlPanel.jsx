@@ -29,8 +29,10 @@ function ControlPanel({
   onClear,
   exportButtonLabel,
   exportDisabled,
+  exportTitle,
   secondaryExportButtonLabel,
   secondaryExportDisabled,
+  secondaryExportTitle,
   backendConnected,
   backendActionsDisabled,
   showDefenderControls,
@@ -41,6 +43,7 @@ function ControlPanel({
   onCrowdStrikeDescriptionChange,
   onIncludeDomainsInCrowdStrikeExportChange,
   crowdStrikeExportDisabled,
+  crowdStrikeExportTitle,
   defenderExportNotice,
   workflowTransitionPhase,
   clearVersion,
@@ -122,7 +125,7 @@ function ControlPanel({
       <div className="workflow-selector" role="tablist" aria-label="Workflow selector">
         <button
           type="button"
-          className={`workflow-badge-button${workflowMode === WORKFLOW_MODE.DEFENDER ? ' active' : ''}`}
+          className={`workflow-badge-button workflow-badge-button-defender${workflowMode === WORKFLOW_MODE.DEFENDER ? ' active' : ''}`}
           onClick={() => onWorkflowModeChange(WORKFLOW_MODE.DEFENDER)}
           disabled={isProcessingInputs}
         >
@@ -130,7 +133,7 @@ function ControlPanel({
         </button>
         <button
           type="button"
-          className={`workflow-badge-button${workflowMode === WORKFLOW_MODE.CROWDSTRIKE ? ' active' : ''}`}
+          className={`workflow-badge-button workflow-badge-button-crowdstrike${workflowMode === WORKFLOW_MODE.CROWDSTRIKE ? ' active' : ''}`}
           onClick={() => onWorkflowModeChange(WORKFLOW_MODE.CROWDSTRIKE)}
           disabled={isProcessingInputs}
         >
@@ -172,7 +175,7 @@ function ControlPanel({
                 aria-label={`Remove ${fileEntry.name}`}
                 disabled={isProcessingInputs}
               >
-                x
+                <Icon name="close" className="inline-icon" />
               </button>
             </span>
           ))}
@@ -189,17 +192,17 @@ function ControlPanel({
             {processingInFlight ? 'Analyzing IOCs...' : 'Analyze IOCs'}
           </button>
           {showDefenderControls && (
-            <button type="button" onClick={onExport} disabled={exportDisabled}>
+            <button type="button" onClick={onExport} disabled={exportDisabled} title={exportTitle}>
               <Icon name="export" className="inline-icon" /> {exportInFlight ? 'Exporting CSV...' : exportButtonLabel}
             </button>
           )}
           {!showDefenderControls && (
-            <button type="button" onClick={onCrowdStrikeExport} disabled={crowdStrikeExportDisabled}>
+            <button type="button" onClick={onCrowdStrikeExport} disabled={crowdStrikeExportDisabled} title={crowdStrikeExportTitle}>
               <Icon name="export" className="inline-icon" /> Export CrowdStrike CSV
             </button>
           )}
           {!showDefenderControls && (
-            <button type="button" onClick={onSecondaryExport} disabled={secondaryExportDisabled}>
+            <button type="button" onClick={onSecondaryExport} disabled={secondaryExportDisabled} title={secondaryExportTitle}>
               <Icon name="qradar" className="inline-icon" /> {secondaryExportButtonLabel}
             </button>
           )}

@@ -4,10 +4,14 @@ import { getVisibleKqlCards } from '../services/kqlCardsPresentation.js'
 import Icon from './Icon.jsx'
 
 const KQL_COPY_RESET_MS = 1800
+const KQL_COPY_ERROR_HIDE_MS = 2200
+const KQL_COPY_ERROR_MESSAGE = 'Unable to copy query. Please try again.'
 
 function KqlCards({ queries, onQueryCopied }) {
   const [copiedByCard, setCopiedByCard] = useState({})
+  const [copyErrorVisible, setCopyErrorVisible] = useState(false)
   const copyResetTimersRef = useRef({})
+  const copyErrorTimerRef = useRef(null)
   const queryCards = queries ? getVisibleKqlCards(queries) : []
 
   useEffect(() => {
@@ -15,6 +19,9 @@ function KqlCards({ queries, onQueryCopied }) {
 
     return () => {
       Object.values(timers).forEach(clearTimeout)
+      if (copyErrorTimerRef.current) {
+        clearTimeout(copyErrorTimerRef.current)
+      }
     }
   }, [])
 
@@ -42,7 +49,15 @@ function KqlCards({ queries, onQueryCopied }) {
         }))
       }, KQL_COPY_RESET_MS)
     } catch {
-      // Browsers can block clipboard in non-secure contexts.
+      setCopyErrorVisible(true)
+
+      if (copyErrorTimerRef.current) {
+        clearTimeout(copyErrorTimerRef.current)
+      }
+
+      copyErrorTimerRef.current = setTimeout(() => {
+        setCopyErrorVisible(false)
+      }, KQL_COPY_ERROR_HIDE_MS)
     }
   }
 
@@ -62,6 +77,11 @@ function KqlCards({ queries, onQueryCopied }) {
           <pre className="query-block">{card.query}</pre>
         </article>
       ))}
+      {copyErrorVisible && (
+        <div className="copy-toast copy-toast-error" role="status" aria-live="polite">
+          {KQL_COPY_ERROR_MESSAGE}
+        </div>
+      )}
     </section>
   )
 }

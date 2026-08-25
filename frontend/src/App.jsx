@@ -167,6 +167,8 @@ function App() {
   const qradarEligibleCount = getQradarEligibleCount(parseResult?.indicators)
   const crowdStrikeExportDisabled = isDefenderExporting || crowdStrikeBlockingEligibleCount === 0
   const qradarExportDisabled = isDefenderExporting || qradarEligibleCount === 0
+  const crowdStrikeExportTitle = !isDefenderExporting && crowdStrikeBlockingEligibleCount === 0 ? 'No blockable IOCs detected.' : undefined
+  const qradarExportTitle = !isDefenderExporting && qradarEligibleCount === 0 ? 'No IPv4 indicators are available for QRadar export.' : undefined
   const validDetectedCount = getValidDetectedCount(parseResult)
   const queryCount = parseResult?.kqlQueries?.length || 0
   const showAnalystPlaybook = shouldShowAnalystPlaybook(parseResult?.indicators)
@@ -662,6 +664,9 @@ function App() {
   }
 
   const defenderExportDisabled = !isBackendConnected(backendConnectionState) || isDefenderExporting || !exportState.canExport
+  const defenderExportTitle = isBackendConnected(backendConnectionState) && !isDefenderExporting && !exportState.canExport
+    ? exportState.error
+    : undefined
   const hasDefenderQuickExport = displayedWorkflowPresentation.isDefender && exportState.canExport && validDetectedCount > 0
   const hasCrowdStrikeQuickExport = displayedWorkflowPresentation.isCrowdStrike
     && (crowdStrikeBlockingEligibleCount > 0 || qradarEligibleCount > 0)
@@ -826,7 +831,7 @@ function App() {
 
   return (
     <div className={`app-shell${shouldReserveFloatingExportSpace ? ' app-shell-with-floating-export' : ''}`}>
-      <header className="top-header card">
+      <header className="top-header">
         <div>
           <p className="eyebrow">Built for SOC Operations</p>
           <h1>IOC Workbench</h1>
@@ -870,8 +875,10 @@ function App() {
         onClear={handleClear}
         exportButtonLabel="Export Defender CSV"
         exportDisabled={defenderExportDisabled}
+        exportTitle={defenderExportTitle}
         secondaryExportButtonLabel="Export QRadar CSV"
         secondaryExportDisabled={qradarExportDisabled}
+        secondaryExportTitle={qradarExportTitle}
         backendConnected={isBackendConnected(backendConnectionState)}
         backendActionsDisabled={backendActionsDisabled}
         showDefenderControls={displayedWorkflowPresentation.isDefender}
@@ -882,6 +889,7 @@ function App() {
         onCrowdStrikeDescriptionChange={setCrowdStrikeDescription}
         onIncludeDomainsInCrowdStrikeExportChange={setIncludeDomainsInCrowdStrikeExport}
         crowdStrikeExportDisabled={crowdStrikeExportDisabled}
+        crowdStrikeExportTitle={crowdStrikeExportTitle}
         defenderExportNotice={defenderExportNotice}
         workflowTransitionPhase={workflowTransitionPhase}
         clearVersion={clearVersion}
@@ -953,6 +961,8 @@ function App() {
         defenderExportDisabled={defenderExportDisabled}
         crowdStrikeExportDisabled={crowdStrikeExportDisabled}
         qradarExportDisabled={qradarExportDisabled}
+        crowdStrikeExportTitle={crowdStrikeExportTitle}
+        qradarExportTitle={qradarExportTitle}
         defenderExportLabel="Export Defender CSV"
         qradarExportLabel="Export QRadar CSV"
       />

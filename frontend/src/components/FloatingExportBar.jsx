@@ -14,6 +14,8 @@ function FloatingExportBar({
   defenderExportDisabled,
   crowdStrikeExportDisabled,
   qradarExportDisabled,
+  crowdStrikeExportTitle,
+  qradarExportTitle,
   defenderExportLabel,
   qradarExportLabel,
 }) {
@@ -39,10 +41,10 @@ function FloatingExportBar({
           </button>
         ) : (
           <>
-            <button type="button" onClick={onCrowdStrikeExport} disabled={crowdStrikeExportDisabled}>
+            <button type="button" onClick={onCrowdStrikeExport} disabled={crowdStrikeExportDisabled} title={crowdStrikeExportTitle}>
               <Icon name="export" className="inline-icon" /> Export CrowdStrike CSV
             </button>
-            <button type="button" onClick={onQradarExport} disabled={qradarExportDisabled}>
+            <button type="button" onClick={onQradarExport} disabled={qradarExportDisabled} title={qradarExportTitle}>
               <Icon name="qradar" className="inline-icon" /> {qradarExportLabel}
             </button>
           </>

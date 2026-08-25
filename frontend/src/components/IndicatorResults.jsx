@@ -19,7 +19,7 @@ import Icon from './Icon.jsx'
 
 const TOAST_AUTO_HIDE_MS = 2200
 const GROUP_PANEL_TRANSITION_MS = 160
-const COPY_FEEDBACK_RESET_MS = 1000
+const COPY_FEEDBACK_RESET_MS = 1800
 
 function toGroupElementId(label) {
   return `group-${String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
@@ -376,6 +376,7 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
             className="copy-selected-button"
             onClick={copySelectedIndicators}
             disabled={!hasSelectedCopyFilters}
+            title={!hasSelectedCopyFilters ? 'Select at least one IOC type' : undefined}
           >
             <Icon name={selectedCopyButtonCopied ? 'check' : 'copy'} className="inline-icon" />
             {selectedCopyButtonCopied ? '✓ Copied' : 'Copy Selected IOCs'}
@@ -402,7 +403,9 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
                     aria-expanded={isExpanded}
                     aria-controls={groupElementId}
                   >
-                    <span className={`indicator-chevron${isExpanded ? ' expanded' : ''}`} aria-hidden="true">▸</span>
+                    <span className={`indicator-chevron${isExpanded ? ' expanded' : ''}`} aria-hidden="true">
+                      <Icon name="chevron-down" className="inline-icon" />
+                    </span>
                     <span className="indicator-group-title">{group.label}</span>
                     <span className="chip indicator-group-count">{group.items.length}</span>
                   </button>
