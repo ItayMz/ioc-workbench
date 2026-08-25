@@ -18,6 +18,12 @@ const summaryCardsPath = resolve(process.cwd(), 'src/components/SummaryCards.jsx
 const appStylesPath = resolve(process.cwd(), 'src/styles/app.css')
 const analystPlaybookPath = resolve(process.cwd(), 'src/components/AnalystPlaybook.jsx')
 const aboutDialogPath = resolve(process.cwd(), 'src/components/AboutDialog.jsx')
+const indicatorPresentationPath = resolve(process.cwd(), 'src/services/indicatorPresentation.js')
+const infrastructureWarningBannerPath = resolve(process.cwd(), 'src/components/InfrastructureWarningBanner.jsx')
+const blockingDecisionPath = resolve(process.cwd(), 'src/services/blockingDecision.js')
+const defenderCsvPath = resolve(process.cwd(), 'src/services/defenderCsv.js')
+const crowdstrikeBlockingExportPath = resolve(process.cwd(), 'src/services/crowdstrikeBlockingExport.js')
+const qradarExportPath = resolve(process.cwd(), 'src/services/qradarExport.js')
 
 test('Detected Indicators controls use chip filters and a unified copy action', () => {
   const componentSource = readFileSync(indicatorResultsPath, 'utf8')
@@ -803,3 +809,152 @@ test('selection states use the blue interaction accent instead of teal', () => {
   assert.equal(cssSource.includes("background: rgba(45, 212, 191, 0.18);\n  color: #ecfffb;"), false)
   assert.equal(cssSource.includes('.mode-toggle-button.active {\n  border-color: rgba(45, 212, 191'), false)
 })
+
+test('Infrastructure Guard warning renders only for flagged IPs and stays hidden by default', () => {
+  const source = readFileSync(indicatorResultsPath, 'utf8')
+
+  assert.equal(source.includes("import { getInfrastructureAssessment, shouldShowInfrastructureWarning } from '../services/infrastructureGuard.js'"), true)
+  assert.equal(source.includes('infrastructure = {}'), true)
+  assert.equal(source.includes('const assessment = getInfrastructureAssessment(ioc, infrastructure)'), true)
+  assert.equal(source.includes('const showWarning = shouldShowInfrastructureWarning(assessment)'), true)
+  assert.equal(source.includes('Shared Infrastructure'), true)
+  assert.equal(source.includes('className="infrastructure-warning-toggle"'), true)
+  assert.equal(source.includes('const [expandedInfrastructureKeys, setExpandedInfrastructureKeys] = useState({})'), true)
+  assert.equal(source.includes('const isDetailsOpen = showWarning && Boolean(expandedInfrastructureKeys[itemKey])'), true)
+})
+
+test('Infrastructure details expose provider, service, reason, and source only when opened', () => {
+  const source = readFileSync(indicatorResultsPath, 'utf8')
+
+  assert.equal(source.includes('className="infrastructure-details"'), true)
+  assert.equal(source.includes('{isDetailsOpen && ('), true)
+  assert.equal(source.includes('<strong>Provider:</strong>'), true)
+  assert.equal(source.includes('<strong>Service:</strong>'), true)
+  assert.equal(source.includes('<strong>Blocking assessment:</strong>'), true)
+  assert.equal(source.includes('<strong>Reason:</strong>'), true)
+  assert.equal(source.includes('<strong>Matched prefix:</strong>'), true)
+  assert.equal(source.includes('<strong>Source:</strong>'), true)
+})
+
+test('App wires the infrastructure map from the parse response into IndicatorResults', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes('infrastructure={parseResult.infrastructure}'), true)
+})
+
+test('Infrastructure Guard data never leaks into copy payloads or existing indicator grouping', () => {
+  const presentationSource = readFileSync(indicatorPresentationPath, 'utf8')
+
+  assert.equal(presentationSource.includes('infrastructure'), false)
+  assert.equal(presentationSource.includes('buildSelectedIndicatorCopyPayload'), true)
+  assert.equal(presentationSource.includes('groupDetectedIndicatorsByType'), true)
+})
+
+test('display toggle is renamed to Show Defanged and no longer exposes Show Original', () => {
+  const source = readFileSync(indicatorResultsPath, 'utf8')
+
+  assert.equal(source.includes('Show Defanged'), true)
+  assert.equal(source.includes('Show Original'), false)
+  assert.equal(source.includes('INDICATOR_DISPLAY_MODE.DEFANGED'), true)
+  assert.equal(source.includes('INDICATOR_DISPLAY_MODE.ORIGINAL'), false)
+})
+
+test('indicatorPresentation exposes a DEFANGED mode backed by a deterministic defang function, not ORIGINAL passthrough', () => {
+  const source = readFileSync(indicatorPresentationPath, 'utf8')
+
+  assert.equal(source.includes("DEFANGED: 'defanged'"), true)
+  assert.equal(source.includes("ORIGINAL: 'original'"), false)
+  assert.equal(source.includes("import { defangValue } from './defang.js'"), true)
+  assert.equal(source.includes('defangValue(ioc?.refanged_value || ioc?.original_value'), true)
+})
+
+test('Infrastructure warning banner has no dismiss control and exposes count and review affordances', () => {
+  const source = readFileSync(infrastructureWarningBannerPath, 'utf8')
+
+  assert.equal(source.includes('Shared infrastructure detected'), true)
+  assert.equal(source.includes('excluded from blocking exports by default'), true)
+  assert.equal(source.includes('className="infrastructure-warning-banner-action"'), true)
+  assert.equal(source.includes('Review flagged IPs'), true)
+  assert.equal(source.includes('if (!count) {'), true)
+  assert.equal(source.includes('return null'), true)
+  assert.equal(source.includes('onDismiss'), false)
+  assert.equal(source.includes('Dismiss'), false)
+  assert.equal(source.includes('infrastructure-warning-banner-close'), false)
+})
+
+test('App derives the excluded-by-default banner count from not_recommended only and resets overrides on Clear', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes("assessment?.blocking_assessment === 'not_recommended'"), true)
+  assert.equal(source.includes('<InfrastructureWarningBanner'), true)
+  assert.equal(source.includes('onReview={handleReviewFlaggedInfrastructure}'), true)
+  assert.equal(source.includes('overriddenCount={overriddenIncludedCount}'), true)
+  assert.equal(source.includes('onRegisterScrollToFlaggedInfrastructure={(fn) => {'), true)
+  assert.equal(source.includes('setBlockingOverrides({})'), true)
+  assert.equal(source.includes('onDismiss'), false)
+  assert.equal(source.includes('dismissedInfrastructureWarningSignature'), false)
+})
+
+test('Infrastructure warning banner renders before Detection Summary so it is the first thing an analyst sees', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const bannerIndex = source.indexOf('<InfrastructureWarningBanner')
+  const summaryIndex = source.indexOf('<SummaryCards')
+
+  assert.notEqual(bannerIndex, -1)
+  assert.notEqual(summaryIndex, -1)
+  assert.ok(bannerIndex < summaryIndex, 'InfrastructureWarningBanner must render before SummaryCards')
+})
+
+test('Infrastructure warning banner has no way to be dismissed while flagged results exist', () => {
+  const appSource = readFileSync(appPath, 'utf8')
+
+  // Visibility depends only on flaggedInfrastructureCount/isProcessingInputs, never on a dismiss flag.
+  assert.equal(appSource.includes('const showInfrastructureWarningBanner = flaggedInfrastructureCount > 0 && !isProcessingInputs'), true)
+})
+
+test('Blocking Decision Layer is a separate frontend service reused by App for exports, not duplicated per exporter', () => {
+  const decisionSource = readFileSync(blockingDecisionPath, 'utf8')
+  const appSource = readFileSync(appPath, 'utf8')
+  const defenderCsvSource = readFileSync(defenderCsvPath, 'utf8')
+  const crowdstrikeExportSource = readFileSync(crowdstrikeBlockingExportPath, 'utf8')
+  const qradarExportSource = readFileSync(qradarExportPath, 'utf8')
+
+  assert.equal(decisionSource.includes("import { getIndicatorKey } from './accumulation.js'"), true)
+  assert.equal(decisionSource.includes('export function filterIndicatorsForBlockingExport'), true)
+  assert.equal(decisionSource.includes('export function resolveBlockingInclusion'), true)
+
+  assert.equal(appSource.includes('filterIndicatorsForBlockingExport('), true)
+  assert.equal(appSource.includes('indicators: blockingEligibleIndicators,'), true)
+  assert.equal(appSource.includes('exportCrowdStrikeBlockingCsv(blockingEligibleIndicators,'), true)
+  assert.equal(appSource.includes('exportQradarCsv(blockingEligibleIndicators,'), true)
+
+  // Exporters remain unaware of Infrastructure Guard entirely.
+  assert.equal(defenderCsvSource.includes('infrastructure'), false)
+  assert.equal(crowdstrikeExportSource.includes('infrastructure'), false)
+  assert.equal(qradarExportSource.includes('infrastructure'), false)
+})
+
+test('Include Anyway override control renders in the infrastructure details panel and is wired through App', () => {
+  const indicatorResultsSource = readFileSync(indicatorResultsPath, 'utf8')
+  const appSource = readFileSync(appPath, 'utf8')
+
+  assert.equal(indicatorResultsSource.includes('Include anyway in blocking exports'), true)
+  assert.equal(indicatorResultsSource.includes('Overrides the Infrastructure Guard recommendation for this IOC.'), true)
+  assert.equal(indicatorResultsSource.includes("type=\"checkbox\""), true)
+  assert.equal(indicatorResultsSource.includes('Excluded from blocking exports'), true)
+  assert.equal(indicatorResultsSource.includes('onToggleBlockingOverride'), true)
+
+  assert.equal(appSource.includes('onToggleBlockingOverride={handleToggleBlockingOverride}'), true)
+  assert.equal(appSource.includes('blockingOverrides={blockingOverrides}'), true)
+})
+
+test('Detection Summary and KQL/query generation are not affected by blocking-export filtering', () => {
+  const appSource = readFileSync(appPath, 'utf8')
+
+  assert.equal(appSource.includes('summary={parseResult.summary}'), true)
+  assert.equal(appSource.includes('queries={parseResult.kqlQueries}'), true)
+  // IndicatorResults (Detected Indicators + copy) still receives the full, unfiltered indicator list.
+  assert.equal(appSource.includes('indicators={parseResult.indicators}'), true)
+})
+

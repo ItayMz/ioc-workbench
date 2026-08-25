@@ -57,11 +57,35 @@ test('detected indicators are grouped by IOC type in display order and preserve 
   assert.deepEqual(grouped[0].items.map((item) => item.refanged_value), ['sha1-A', 'sha1-B'])
 })
 
-test('default display mode uses refanged values and switching to original updates all groups', () => {
+test('default display mode uses refanged values and switching to defanged updates all groups', () => {
   const ioc = { original_value: 'hxxps://example[.]com/path', refanged_value: 'https://example.com/path' }
 
   assert.equal(getIndicatorDisplayValue(ioc, INDICATOR_DISPLAY_MODE.REFANGED), 'https://example.com/path')
-  assert.equal(getIndicatorDisplayValue(ioc, INDICATOR_DISPLAY_MODE.ORIGINAL), 'hxxps://example[.]com/path')
+  assert.equal(getIndicatorDisplayValue(ioc, INDICATOR_DISPLAY_MODE.DEFANGED), 'hxxps://example[.]com/path')
+})
+
+test('defanged view derives from the already-normalized refanged_value, so it never double-defangs regardless of how the IOC was originally submitted', () => {
+  const submittedRaw = { original_value: 'evil.com', refanged_value: 'evil.com' }
+  const submittedDefanged = { original_value: 'evil[.]com', refanged_value: 'evil.com' }
+
+  assert.equal(getIndicatorDisplayValue(submittedRaw, INDICATOR_DISPLAY_MODE.DEFANGED), 'evil[.]com')
+  assert.equal(getIndicatorDisplayValue(submittedDefanged, INDICATOR_DISPLAY_MODE.DEFANGED), 'evil[.]com')
+  // original_value itself must never be mutated by the display layer
+  assert.equal(submittedDefanged.original_value, 'evil[.]com')
+})
+
+test('defanged view handles raw and already-defanged IPv4 identically', () => {
+  const submittedRaw = { original_value: '1.2.3.4', refanged_value: '1.2.3.4' }
+  const submittedDefanged = { original_value: '1[.]2[.]3[.]4', refanged_value: '1.2.3.4' }
+
+  assert.equal(getIndicatorDisplayValue(submittedRaw, INDICATOR_DISPLAY_MODE.DEFANGED), '1[.]2[.]3[.]4')
+  assert.equal(getIndicatorDisplayValue(submittedDefanged, INDICATOR_DISPLAY_MODE.DEFANGED), '1[.]2[.]3[.]4')
+})
+
+test('refanged view still shows the actionable normalized value, unaffected by the defanged toggle', () => {
+  const ioc = { original_value: '1[.]2[.]3[.]4', refanged_value: '1.2.3.4' }
+
+  assert.equal(getIndicatorDisplayValue(ioc, INDICATOR_DISPLAY_MODE.REFANGED), '1.2.3.4')
 })
 
 test('accordion defaults to all groups collapsed and sync preserves expanded groups', () => {
@@ -91,7 +115,7 @@ test('group value resolution respects display mode', () => {
   }
 
   assert.deepEqual(getGroupValues(group, INDICATOR_DISPLAY_MODE.REFANGED), ['example.com', 'mail.example.com'])
-  assert.deepEqual(getGroupValues(group, INDICATOR_DISPLAY_MODE.ORIGINAL), ['example[.]com', 'mail[.]example[.]com'])
+  assert.deepEqual(getGroupValues(group, INDICATOR_DISPLAY_MODE.DEFANGED), ['example[.]com', 'mail[.]example[.]com'])
 })
 
 test('copy filters only render detected IOC types and keep the fixed chip order', () => {
@@ -199,8 +223,8 @@ test('selected copy payload includes only selected IOC types and preserves group
     'MD5 (1):\n\nref-md5\n\nDomains (2):\n\na.com\nb.com',
   )
   assert.equal(
-    buildSelectedIndicatorCopyPayload(groups, INDICATOR_DISPLAY_MODE.ORIGINAL, ['senderEmail']),
-    'Sender Email Addresses (1):\n\nuser@example.com',
+    buildSelectedIndicatorCopyPayload(groups, INDICATOR_DISPLAY_MODE.DEFANGED, ['senderEmail']),
+    'Sender Email Addresses (1):\n\nuser[at]example[.]com',
   )
 })
 

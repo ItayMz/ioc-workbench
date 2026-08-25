@@ -1,14 +1,18 @@
 from collections import Counter
+import logging
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.enums.indicator_type import IndicatorType
 from app.models.campaign import Campaign, CampaignStatistics
+from app.models.infrastructure import InfrastructureAssessment
 from app.models.ioc import ParsedIOC
+from app.services.infrastructure.guard import assess_indicators
 from app.services.kql_builder import build_kql_queries
 from app.services.parser import parse_bulk_text, validate_raw_text_size
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 MAX_UPLOAD_FILES = 100
 
@@ -55,6 +59,7 @@ class ParseResponse(BaseModel):
     recommended_actions: str
     summary: ProcessingSummary
     kqlQueries: dict[str, dict[str, object] | None]
+    infrastructure: dict[str, InfrastructureAssessment] = {}
 
 
 def _build_campaign_metadata(campaign_name: str | None) -> tuple[str, str, str]:
@@ -139,6 +144,7 @@ def parse_bulk_iocs(payload: ParseRequest) -> ParseResponse:
     grouped_iocs = _group_iocs_by_type(indicators)
     kql_queries = build_kql_queries(grouped_iocs, payload.lookbackDays)
     summary = _build_processing_summary(indicators, grouped_iocs, kql_queries)
+    infrastructure = _assess_infrastructure(indicators)
 
     return ParseResponse(
         indicators=indicators,
@@ -151,7 +157,17 @@ def parse_bulk_iocs(payload: ParseRequest) -> ParseResponse:
         recommended_actions=campaign.recommended_actions,
         summary=summary,
         kqlQueries=kql_queries,
+        infrastructure=infrastructure,
     )
+
+
+def _assess_infrastructure(indicators: list[ParsedIOC]) -> dict[str, InfrastructureAssessment]:
+    # Infrastructure Guard enrichment must never prevent normal IOC parsing/export.
+    try:
+        return assess_indicators(indicators)
+    except Exception:
+        logger.warning("Infrastructure Guard: enrichment stage raised unexpectedly", exc_info=True)
+        return {}
 
 
 def _build_processing_summary(

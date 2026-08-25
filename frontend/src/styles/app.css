@@ -1099,6 +1099,97 @@ button:disabled {
   border-bottom: none;
 }
 
+.infrastructure-warning-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: 0.4rem;
+  padding: 0.05rem 0.5rem;
+  font-size: 0.78rem;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  border-radius: 999px;
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(120, 53, 15, 0.28);
+  color: #fbbf24;
+  white-space: nowrap;
+}
+
+.infrastructure-warning-toggle:hover:not(:disabled) {
+  border-color: rgba(245, 158, 11, 0.85);
+}
+
+.infrastructure-details {
+  margin: 0.35rem 0 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(120, 53, 15, 0.16);
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  font-size: 0.82rem;
+  white-space: normal;
+  color: #ffe9c2;
+}
+
+.infrastructure-details p {
+  margin: 0.15rem 0;
+}
+
+.infrastructure-blocking-status {
+  font-weight: 600;
+}
+
+.infrastructure-override-control {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed rgba(245, 158, 11, 0.3);
+  cursor: pointer;
+}
+
+.infrastructure-override-control input[type='checkbox'] {
+  margin-top: 0.15rem;
+}
+
+.infrastructure-override-hint {
+  display: block;
+  margin-top: 0.1rem;
+  font-size: 0.76rem;
+  color: rgba(255, 233, 194, 0.7);
+}
+
+.infrastructure-warning-banner {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: linear-gradient(160deg, rgba(146, 64, 14, 0.33) 0%, rgba(120, 53, 15, 0.24) 100%);
+  animation: summary-fade-in 220ms ease-out;
+}
+
+.infrastructure-warning-banner-title {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 650;
+  color: #fbbf24;
+}
+
+.infrastructure-warning-banner-body {
+  margin-top: 0.4rem;
+}
+
+.infrastructure-warning-banner-status {
+  margin-top: 0.3rem;
+  font-size: 0.82rem;
+}
+
+.infrastructure-warning-banner-action {
+  margin-top: 0.7rem;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(120, 53, 15, 0.32);
+  color: #ffe9c2;
+}
+
 .copy-toast {
   position: fixed;
   right: 1rem;

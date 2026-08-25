@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   buildSelectedIndicatorCopyPayload,
   DETECTED_EMPTY_MESSAGE,
@@ -15,6 +15,8 @@ import {
   syncExpandedGroups,
   toggleGroupExpanded,
 } from '../services/indicatorPresentation.js'
+import { getInfrastructureAssessment, shouldShowInfrastructureWarning } from '../services/infrastructureGuard.js'
+import { resolveBlockingInclusion } from '../services/blockingDecision.js'
 import Icon from './Icon.jsx'
 
 const TOAST_AUTO_HIDE_MS = 2200
@@ -25,11 +27,18 @@ function toGroupElementId(label) {
   return `group-${String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
 }
 
-function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.DEFENDER }) {
+function IndicatorResults({
+  indicators,
+  workflowMode = INDICATOR_WORKFLOW_MODE.DEFENDER,
+  infrastructure = {},
+  blockingOverrides = {},
+  onToggleBlockingOverride,
+  onRegisterScrollToFlaggedInfrastructure,
+}) {
   const detected = useMemo(() => getDetectedIndicators(indicators), [indicators])
   const groupedIndicators = useMemo(() => groupDetectedIndicatorsByType(detected), [detected])
   const visibleCopyFilters = useMemo(() => getVisibleIndicatorCopyFilters(groupedIndicators), [groupedIndicators])
-  const [displayMode, setDisplayMode] = useState(INDICATOR_DISPLAY_MODE.ORIGINAL)
+  const [displayMode, setDisplayMode] = useState(INDICATOR_DISPLAY_MODE.DEFANGED)
   const [expandedGroups, setExpandedGroups] = useState(() => getInitialExpandedGroups(groupedIndicators))
   const [selectedCopyFilterKeys, setSelectedCopyFilterKeys] = useState(() => getDefaultSelectedIndicatorCopyKeys(workflowMode, visibleCopyFilters))
   const [selectedCopyButtonCopied, setSelectedCopyButtonCopied] = useState(false)
@@ -37,15 +46,54 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
   const [copyToast, setCopyToast] = useState(null)
   const [groupPanelPresence, setGroupPanelPresence] = useState({})
   const [groupPanelVisible, setGroupPanelVisible] = useState({})
+  const [expandedInfrastructureKeys, setExpandedInfrastructureKeys] = useState({})
   const toastTimerRef = useRef(null)
   const selectedCopyResetTimerRef = useRef(null)
   const groupCopyResetTimersRef = useRef({})
   const groupPanelExitTimersRef = useRef({})
   const groupPanelEnterFramesRef = useRef({})
 
+  const toggleInfrastructureDetails = (itemKey) => {
+    setExpandedInfrastructureKeys((current) => ({
+      ...current,
+      [itemKey]: !current[itemKey],
+    }))
+  }
+
+  const scrollToFlaggedInfrastructure = useCallback(() => {
+    const flaggedGroup = groupedIndicators.find((group) => group.items.some(
+      (ioc) => shouldShowInfrastructureWarning(getInfrastructureAssessment(ioc, infrastructure)),
+    ))
+
+    if (!flaggedGroup) {
+      return
+    }
+
+    setExpandedGroups((current) => ({
+      ...current,
+      [flaggedGroup.label]: true,
+    }))
+
+    if (typeof document === 'undefined') {
+      return
+    }
+
+    const target = document.getElementById(toGroupElementId(flaggedGroup.label))
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [groupedIndicators, infrastructure])
+
+  useEffect(() => {
+    onRegisterScrollToFlaggedInfrastructure?.(scrollToFlaggedInfrastructure)
+
+    return () => {
+      onRegisterScrollToFlaggedInfrastructure?.(null)
+    }
+  }, [onRegisterScrollToFlaggedInfrastructure, scrollToFlaggedInfrastructure])
+
   useEffect(() => {
     setExpandedGroups((current) => syncExpandedGroups(current, groupedIndicators))
   }, [groupedIndicators])
+
 
   useEffect(() => {
     setSelectedCopyFilterKeys(getDefaultSelectedIndicatorCopyKeys(workflowMode, visibleCopyFilters))
@@ -335,10 +383,10 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
         <div className="indicator-mode-toggle" role="group" aria-label="Detected indicator view mode">
           <button
             type="button"
-            className={`mode-toggle-button${displayMode === INDICATOR_DISPLAY_MODE.ORIGINAL ? ' active' : ''}`}
-            onClick={() => setDisplayMode(INDICATOR_DISPLAY_MODE.ORIGINAL)}
+            className={`mode-toggle-button${displayMode === INDICATOR_DISPLAY_MODE.DEFANGED ? ' active' : ''}`}
+            onClick={() => setDisplayMode(INDICATOR_DISPLAY_MODE.DEFANGED)}
           >
-            Show Original
+            Show Defanged
           </button>
           <button
             type="button"
@@ -430,11 +478,64 @@ function IndicatorResults({ indicators, workflowMode = INDICATOR_WORKFLOW_MODE.D
                   >
                     <div className="indicator-group-panel-inner">
                       <ul className="indicator-group-list">
-                        {group.items.map((ioc, index) => (
-                          <li key={`${ioc.refanged_value || ioc.original_value || group.label}-${index}`}>
-                            {getIndicatorDisplayValue(ioc, displayMode)}
-                          </li>
-                        ))}
+                        {group.items.map((ioc, index) => {
+                          const itemKey = `${ioc.refanged_value || ioc.original_value || group.label}-${index}`
+                          const assessment = getInfrastructureAssessment(ioc, infrastructure)
+                          const showWarning = shouldShowInfrastructureWarning(assessment)
+                          const isDetailsOpen = showWarning && Boolean(expandedInfrastructureKeys[itemKey])
+                          const isIncludedInBlockingExports = showWarning
+                            ? resolveBlockingInclusion(ioc, infrastructure, blockingOverrides)
+                            : true
+
+                          return (
+                            <li key={itemKey}>
+                              <span className="indicator-value">{getIndicatorDisplayValue(ioc, displayMode)}</span>
+                              {showWarning && (
+                                <>
+                                  {' '}
+                                  <button
+                                    type="button"
+                                    className="infrastructure-warning-toggle"
+                                    onClick={() => toggleInfrastructureDetails(itemKey)}
+                                    aria-expanded={isDetailsOpen}
+                                  >
+                                    <Icon name="info" className="inline-icon" /> Shared Infrastructure
+                                  </button>
+                                  {isDetailsOpen && (
+                                    <div className="infrastructure-details">
+                                      <p><strong>Provider:</strong> {assessment.provider}</p>
+                                      <p><strong>Service:</strong> {assessment.service}</p>
+                                      <p><strong>Infrastructure type:</strong> {assessment.infrastructure_type}</p>
+                                      <p><strong>Blocking assessment:</strong> {assessment.blocking_assessment}</p>
+                                      <p><strong>Reason:</strong> {assessment.reason}</p>
+                                      <p><strong>Matched prefix:</strong> {assessment.matched_prefix}</p>
+                                      <p><strong>Source:</strong> {assessment.source}</p>
+                                      <p><strong>Data timestamp:</strong> {assessment.data_timestamp}</p>
+                                      <p className="infrastructure-blocking-status">
+                                        {isIncludedInBlockingExports
+                                          ? 'Included in blocking exports (override active)'
+                                          : 'Excluded from blocking exports'}
+                                      </p>
+                                      <label className="infrastructure-override-control">
+                                        <input
+                                          type="checkbox"
+                                          checked={isIncludedInBlockingExports}
+                                          onChange={() => onToggleBlockingOverride?.(ioc)}
+                                        />
+                                        <span>
+                                          Include anyway in blocking exports
+                                          <span className="infrastructure-override-hint">
+                                            Overrides the Infrastructure Guard recommendation for this IOC.
+                                          </span>
+                                        </span>
+                                      </label>
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                            </li>
+                          )
+                        })}
                       </ul>
                     </div>
                   </div>

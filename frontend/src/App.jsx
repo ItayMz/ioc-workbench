@@ -8,6 +8,7 @@ import ErrorBanner from './components/ErrorBanner'
 import ExportSuccessBanner from './components/ExportSuccessBanner'
 import FloatingExportBar from './components/FloatingExportBar'
 import IndicatorResults from './components/IndicatorResults'
+import InfrastructureWarningBanner from './components/InfrastructureWarningBanner'
 import KqlCards from './components/KqlCards'
 import LoadingSpinner from './components/LoadingSpinner'
 import AnalystPlaybook from './components/AnalystPlaybook'
@@ -53,6 +54,12 @@ import {
   normalizeCrowdStrikeSeverity,
 } from './services/crowdstrikeBlockingExport.js'
 import { exportQradarCsv, getQradarEligibleCount } from './services/qradarExport.js'
+import {
+  countExcludedByInfrastructureGuard,
+  countOverriddenIncludedIndicators,
+  filterIndicatorsForBlockingExport,
+  getBlockingOverrideKey,
+} from './services/blockingDecision.js'
 import {
   buildAnalystPlaybook,
   shouldShowAnalystPlaybook,
@@ -134,6 +141,7 @@ function App() {
   const [aboutOpen, setAboutOpen] = useState(false)
   const [isGlobalFileDragActive, setIsGlobalFileDragActive] = useState(false)
   const [isControlPanelVisible, setIsControlPanelVisible] = useState(true)
+  const [blockingOverrides, setBlockingOverrides] = useState({})
   const isMountedRef = useRef(true)
   const connectedHideTimerRef = useRef(null)
   const lookbackRefreshInFlightRef = useRef(false)
@@ -144,6 +152,7 @@ function App() {
   const openFilePickerRef = useRef(null)
   const globalFileDragDepthRef = useRef(0)
   const controlPanelRef = useRef(null)
+  const scrollToFlaggedInfrastructureRef = useRef(null)
 
   const isProcessing = activeLoadingAction === 'processing'
   const isUploading = activeLoadingAction === 'uploading'
@@ -161,10 +170,15 @@ function App() {
   const detectedIndicators = getDetectedIndicators(parseResult?.indicators)
   const showIndicatorResults = Boolean(parseResult) && detectedIndicators.length > 0 && !isProcessingInputs
   const crowdStrikeCampaignName = campaignName || detectedCampaignName || ''
-  const crowdStrikeBlockingEligibleCount = getCrowdStrikeBlockingEligibleCount(parseResult?.indicators, {
+  const blockingEligibleIndicators = filterIndicatorsForBlockingExport(
+    parseResult?.indicators,
+    parseResult?.infrastructure,
+    blockingOverrides,
+  )
+  const crowdStrikeBlockingEligibleCount = getCrowdStrikeBlockingEligibleCount(blockingEligibleIndicators, {
     includeDomains: includeDomainsInCrowdStrikeExport,
   })
-  const qradarEligibleCount = getQradarEligibleCount(parseResult?.indicators)
+  const qradarEligibleCount = getQradarEligibleCount(blockingEligibleIndicators)
   const crowdStrikeExportDisabled = isDefenderExporting || crowdStrikeBlockingEligibleCount === 0
   const qradarExportDisabled = isDefenderExporting || qradarEligibleCount === 0
   const crowdStrikeExportTitle = !isDefenderExporting && crowdStrikeBlockingEligibleCount === 0 ? 'No blockable IOCs detected.' : undefined
@@ -172,6 +186,15 @@ function App() {
   const validDetectedCount = getValidDetectedCount(parseResult)
   const queryCount = parseResult?.kqlQueries?.length || 0
   const showAnalystPlaybook = shouldShowAnalystPlaybook(parseResult?.indicators)
+  const flaggedInfrastructureCount = Object.values(parseResult?.infrastructure || {}).filter(
+    (assessment) => assessment?.blocking_assessment === 'not_recommended',
+  ).length
+  const overriddenIncludedCount = countOverriddenIncludedIndicators(
+    parseResult?.indicators,
+    parseResult?.infrastructure,
+    blockingOverrides,
+  )
+  const showInfrastructureWarningBanner = flaggedInfrastructureCount > 0 && !isProcessingInputs
   const displayedWorkflowPresentation = getWorkflowPresentation(displayedWorkflowMode)
   const additionalInvestigationMessage = displayedWorkflowPresentation.isCrowdStrike
     ? buildAdditionalInvestigationMessage(parseResult?.indicators)
@@ -234,7 +257,7 @@ function App() {
     }, TOAST_HIDE_MS)
   }
 
-  const showExportSuccessBanner = ({ title, count, countLabel, filename }) => {
+  const showExportSuccessBanner = ({ title, count, countLabel, filename, excludedCount = 0 }) => {
     if (exportBannerHideTimerRef.current) {
       clearTimeout(exportBannerHideTimerRef.current)
     }
@@ -242,10 +265,14 @@ function App() {
       clearTimeout(exportBannerFadeTimerRef.current)
     }
 
+    const excludedSuffix = excludedCount > 0
+      ? ` • ${excludedCount} shared-infrastructure IP${excludedCount === 1 ? '' : 's'} excluded`
+      : ''
+
     setIsExportBannerClosing(false)
     setExportSuccessBanner({
       title,
-      details: `${count} ${countLabel} • ${filename}`,
+      details: `${count} ${countLabel} • ${filename}${excludedSuffix}`,
     })
 
     exportBannerHideTimerRef.current = setTimeout(() => {
@@ -475,24 +502,31 @@ function App() {
       return
     }
 
+    const eligibleCount = getValidDetectedCount({ indicators: blockingEligibleIndicators })
+    if (eligibleCount === 0 && getValidDetectedCount(parseResult) > 0) {
+      setErrorMessage('All applicable indicators were excluded by Infrastructure Guard. Enable "Include anyway" for the relevant IPs to export them.')
+      return
+    }
+
     setActiveLoadingAction('defender-export')
     setActiveLoadingMessage('Exporting CSV...')
     setErrorMessage('')
 
     try {
       const exported = downloadDefenderCsv({
-        indicators: parseResult?.indicators,
+        indicators: blockingEligibleIndicators,
         iocMetadata: payload.iocMetadata,
         campaignName: payload.campaignName,
         defaultCategory: payload.defaultCategory,
       })
 
-      const count = getValidDetectedCount(parseResult)
+      const excludedCount = countExcludedByInfrastructureGuard(parseResult?.indicators, parseResult?.infrastructure, blockingOverrides)
       showExportSuccessBanner({
         title: 'Microsoft Defender IOC CSV exported successfully',
-        count,
+        count: eligibleCount,
         countLabel: 'indicators exported',
         filename: exported.filename,
+        excludedCount,
       })
     } catch (error) {
       setErrorMessage(error.message)
@@ -503,7 +537,10 @@ function App() {
   }
 
   const handleCrowdStrikeExport = () => {
-    const exported = exportCrowdStrikeBlockingCsv(parseResult?.indicators, {
+    const preFilterEligibleCount = getCrowdStrikeBlockingEligibleCount(parseResult?.indicators, {
+      includeDomains: includeDomainsInCrowdStrikeExport,
+    })
+    const exported = exportCrowdStrikeBlockingCsv(blockingEligibleIndicators, {
       severity: crowdStrikeSeverity,
       description: crowdStrikeDescription,
       includeDomains: includeDomainsInCrowdStrikeExport,
@@ -511,33 +548,42 @@ function App() {
     })
 
     if (!exported) {
-      setErrorMessage('No blockable IOCs detected.')
+      setErrorMessage(preFilterEligibleCount > 0
+        ? 'All eligible indicators were excluded by Infrastructure Guard. Enable "Include anyway" for the relevant IPs to export them.'
+        : 'No blockable IOCs detected.')
       return
     }
 
+    const excludedCount = countExcludedByInfrastructureGuard(parseResult?.indicators, parseResult?.infrastructure, blockingOverrides)
     showExportSuccessBanner({
       title: 'CrowdStrike IOC CSV exported successfully',
       count: exported.count,
       countLabel: 'indicators exported',
       filename: exported.filename,
+      excludedCount,
     })
   }
 
   const handleQradarExport = () => {
-    const exported = exportQradarCsv(parseResult?.indicators, {
+    const preFilterEligibleCount = getQradarEligibleCount(parseResult?.indicators)
+    const exported = exportQradarCsv(blockingEligibleIndicators, {
       campaignName: crowdStrikeCampaignName,
     })
 
     if (!exported) {
-      setErrorMessage('No IPv4 indicators are available for QRadar export.')
+      setErrorMessage(preFilterEligibleCount > 0
+        ? 'All eligible IPv4 indicators were excluded by Infrastructure Guard. Enable "Include anyway" for the relevant IPs to export them.'
+        : 'No IPv4 indicators are available for QRadar export.')
       return
     }
 
+    const excludedCount = countExcludedByInfrastructureGuard(parseResult?.indicators, parseResult?.infrastructure, blockingOverrides)
     showExportSuccessBanner({
       title: 'QRadar IOC CSV exported successfully',
       count: exported.count,
       countLabel: 'IP addresses exported',
       filename: exported.filename,
+      excludedCount,
     })
   }
 
@@ -566,6 +612,7 @@ function App() {
     setExportSuccessBanner(null)
     setIsExportBannerClosing(false)
     setToast(null)
+    setBlockingOverrides({})
     setClearVersion((current) => current + 1)
   }
 
@@ -747,6 +794,48 @@ function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  const handleReviewFlaggedInfrastructure = () => {
+    scrollToFlaggedInfrastructureRef.current?.()
+  }
+
+  const handleToggleBlockingOverride = (ioc) => {
+    const key = getBlockingOverrideKey(ioc)
+    if (!key) {
+      return
+    }
+
+    setBlockingOverrides((current) => {
+      const next = { ...current }
+      if (next[key]) {
+        delete next[key]
+      } else {
+        next[key] = true
+      }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    const currentKeys = new Set(
+      (parseResult?.indicators || []).map((ioc) => getBlockingOverrideKey(ioc)).filter(Boolean),
+    )
+
+    setBlockingOverrides((current) => {
+      let changed = false
+      const next = {}
+
+      for (const [key, value] of Object.entries(current)) {
+        if (currentKeys.has(key)) {
+          next[key] = value
+        } else {
+          changed = true
+        }
+      }
+
+      return changed ? next : current
+    })
+  }, [parseResult?.indicators])
+
   useEffect(() => {
     const resetGlobalFileDrag = () => {
       globalFileDragDepthRef.current = 0
@@ -915,6 +1004,11 @@ function App() {
 
       {parseResult && !isProcessingInputs && (
         <>
+          <InfrastructureWarningBanner
+            count={showInfrastructureWarningBanner ? flaggedInfrastructureCount : 0}
+            overriddenCount={overriddenIncludedCount}
+            onReview={handleReviewFlaggedInfrastructure}
+          />
           <SummaryCards
             summary={parseResult.summary}
             exportEligibility={!displayedWorkflowPresentation.isDefender ? {
@@ -927,6 +1021,12 @@ function App() {
             <IndicatorResults
               indicators={parseResult.indicators}
               workflowMode={displayedWorkflowPresentation.mode}
+              infrastructure={parseResult.infrastructure}
+              blockingOverrides={blockingOverrides}
+              onToggleBlockingOverride={handleToggleBlockingOverride}
+              onRegisterScrollToFlaggedInfrastructure={(fn) => {
+                scrollToFlaggedInfrastructureRef.current = fn
+              }}
             />
           )}
           <div key={displayedWorkflowPresentation.mode} className={`workflow-content-transition workflow-content-transition-${workflowTransitionPhase}`}>

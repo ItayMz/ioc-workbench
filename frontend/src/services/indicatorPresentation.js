@@ -1,8 +1,10 @@
+import { defangValue } from './defang.js'
+
 export const DETECTED_EMPTY_MESSAGE = 'No supported IOCs were detected.'
 export const INDICATOR_COPY_ERROR_MESSAGE = 'Unable to copy indicators. Please try again.'
 export const INDICATOR_DISPLAY_MODE = {
   REFANGED: 'refanged',
-  ORIGINAL: 'original',
+  DEFANGED: 'defanged',
 }
 
 export const INDICATOR_WORKFLOW_MODE = {
@@ -91,8 +93,8 @@ export function getDetectedIndicators(indicators) {
 }
 
 export function getIndicatorDisplayValue(ioc, mode) {
-  if (mode === INDICATOR_DISPLAY_MODE.ORIGINAL) {
-    return ioc?.original_value || ''
+  if (mode === INDICATOR_DISPLAY_MODE.DEFANGED) {
+    return defangValue(ioc?.refanged_value || ioc?.original_value || '')
   }
 
   return ioc?.refanged_value || ioc?.original_value || ''
