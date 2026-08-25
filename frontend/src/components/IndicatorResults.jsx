@@ -15,7 +15,7 @@ import {
   syncExpandedGroups,
   toggleGroupExpanded,
 } from '../services/indicatorPresentation.js'
-import { getInfrastructureAssessment, shouldShowInfrastructureWarning } from '../services/infrastructureGuard.js'
+import { findFlaggedIndicatorGroupLabel, getInfrastructureAssessment, shouldShowInfrastructureWarning } from '../services/infrastructureGuard.js'
 import { resolveBlockingInclusion } from '../services/blockingDecision.js'
 import Icon from './Icon.jsx'
 
@@ -47,11 +47,13 @@ function IndicatorResults({
   const [groupPanelPresence, setGroupPanelPresence] = useState({})
   const [groupPanelVisible, setGroupPanelVisible] = useState({})
   const [expandedInfrastructureKeys, setExpandedInfrastructureKeys] = useState({})
+  const [pendingScrollGroupLabel, setPendingScrollGroupLabel] = useState(null)
   const toastTimerRef = useRef(null)
   const selectedCopyResetTimerRef = useRef(null)
   const groupCopyResetTimersRef = useRef({})
   const groupPanelExitTimersRef = useRef({})
   const groupPanelEnterFramesRef = useRef({})
+  const scrollFrameRef = useRef(null)
 
   const toggleInfrastructureDetails = (itemKey) => {
     setExpandedInfrastructureKeys((current) => ({
@@ -60,26 +62,20 @@ function IndicatorResults({
     }))
   }
 
+  // Only schedules expansion + a pending scroll target here; the actual scroll runs in an
+  // effect after React commits the expanded state, so it never races the DOM update.
   const scrollToFlaggedInfrastructure = useCallback(() => {
-    const flaggedGroup = groupedIndicators.find((group) => group.items.some(
-      (ioc) => shouldShowInfrastructureWarning(getInfrastructureAssessment(ioc, infrastructure)),
-    ))
+    const flaggedGroupLabel = findFlaggedIndicatorGroupLabel(groupedIndicators, infrastructure)
 
-    if (!flaggedGroup) {
+    if (!flaggedGroupLabel) {
       return
     }
 
     setExpandedGroups((current) => ({
       ...current,
-      [flaggedGroup.label]: true,
+      [flaggedGroupLabel]: true,
     }))
-
-    if (typeof document === 'undefined') {
-      return
-    }
-
-    const target = document.getElementById(toGroupElementId(flaggedGroup.label))
-    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setPendingScrollGroupLabel(flaggedGroupLabel)
   }, [groupedIndicators, infrastructure])
 
   useEffect(() => {
@@ -89,6 +85,30 @@ function IndicatorResults({
       onRegisterScrollToFlaggedInfrastructure?.(null)
     }
   }, [onRegisterScrollToFlaggedInfrastructure, scrollToFlaggedInfrastructure])
+
+  useEffect(() => {
+    if (!pendingScrollGroupLabel) {
+      return undefined
+    }
+
+    if (typeof document === 'undefined' || typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      setPendingScrollGroupLabel(null)
+      return undefined
+    }
+
+    // Wait one frame past the commit so the newly expanded group has been laid out before measuring/scrolling.
+    scrollFrameRef.current = window.requestAnimationFrame(() => {
+      const target = document.getElementById(toGroupElementId(pendingScrollGroupLabel))
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      setPendingScrollGroupLabel(null)
+    })
+
+    return () => {
+      if (scrollFrameRef.current !== null && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(scrollFrameRef.current)
+      }
+    }
+  }, [pendingScrollGroupLabel])
 
   useEffect(() => {
     setExpandedGroups((current) => syncExpandedGroups(current, groupedIndicators))

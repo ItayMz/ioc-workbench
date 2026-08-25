@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { getInfrastructureAssessment, shouldShowInfrastructureWarning } from './infrastructureGuard.js'
+import {
+  findFlaggedIndicatorGroupLabel,
+  getInfrastructureAssessment,
+  shouldShowInfrastructureWarning,
+} from './infrastructureGuard.js'
 
 const NOT_RECOMMENDED_ASSESSMENT = {
   ip: '185.199.108.153',
@@ -49,4 +53,31 @@ test('shouldShowInfrastructureWarning is true only for not_recommended assessmen
   assert.equal(shouldShowInfrastructureWarning(UNKNOWN_ASSESSMENT), false)
   assert.equal(shouldShowInfrastructureWarning(null), false)
   assert.equal(shouldShowInfrastructureWarning(undefined), false)
+})
+
+test('findFlaggedIndicatorGroupLabel returns the label of the first group containing a flagged IP', () => {
+  const infrastructure = { '185.199.108.153': NOT_RECOMMENDED_ASSESSMENT, '203.0.113.77': UNKNOWN_ASSESSMENT }
+  const groupedIndicators = [
+    { label: 'Domain', items: [{ indicator_type: 'DomainName', refanged_value: 'example.com' }] },
+    {
+      label: 'IPv4',
+      items: [
+        { indicator_type: 'IpAddress', refanged_value: '203.0.113.77' },
+        { indicator_type: 'IpAddress', refanged_value: '185.199.108.153' },
+      ],
+    },
+  ]
+
+  assert.equal(findFlaggedIndicatorGroupLabel(groupedIndicators, infrastructure), 'IPv4')
+})
+
+test('findFlaggedIndicatorGroupLabel returns null when no group has a flagged IP', () => {
+  const infrastructure = { '203.0.113.77': UNKNOWN_ASSESSMENT }
+  const groupedIndicators = [
+    { label: 'IPv4', items: [{ indicator_type: 'IpAddress', refanged_value: '203.0.113.77' }] },
+  ]
+
+  assert.equal(findFlaggedIndicatorGroupLabel(groupedIndicators, infrastructure), null)
+  assert.equal(findFlaggedIndicatorGroupLabel([], infrastructure), null)
+  assert.equal(findFlaggedIndicatorGroupLabel(null, infrastructure), null)
 })

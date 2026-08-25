@@ -14,3 +14,11 @@ export function getInfrastructureAssessment(ioc, infrastructure) {
 export function shouldShowInfrastructureWarning(assessment) {
   return Boolean(assessment) && assessment.blocking_assessment === 'not_recommended'
 }
+
+export function findFlaggedIndicatorGroupLabel(groupedIndicators, infrastructure) {
+  const flaggedGroup = (groupedIndicators || []).find((group) => (group.items || []).some(
+    (ioc) => shouldShowInfrastructureWarning(getInfrastructureAssessment(ioc, infrastructure)),
+  ))
+
+  return flaggedGroup?.label ?? null
+}

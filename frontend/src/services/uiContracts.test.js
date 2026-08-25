@@ -24,6 +24,7 @@ const blockingDecisionPath = resolve(process.cwd(), 'src/services/blockingDecisi
 const defenderCsvPath = resolve(process.cwd(), 'src/services/defenderCsv.js')
 const crowdstrikeBlockingExportPath = resolve(process.cwd(), 'src/services/crowdstrikeBlockingExport.js')
 const qradarExportPath = resolve(process.cwd(), 'src/services/qradarExport.js')
+const infrastructureGuardPath = resolve(process.cwd(), 'src/services/infrastructureGuard.js')
 
 test('Detected Indicators controls use chip filters and a unified copy action', () => {
   const componentSource = readFileSync(indicatorResultsPath, 'utf8')
@@ -813,7 +814,7 @@ test('selection states use the blue interaction accent instead of teal', () => {
 test('Infrastructure Guard warning renders only for flagged IPs and stays hidden by default', () => {
   const source = readFileSync(indicatorResultsPath, 'utf8')
 
-  assert.equal(source.includes("import { getInfrastructureAssessment, shouldShowInfrastructureWarning } from '../services/infrastructureGuard.js'"), true)
+  assert.equal(source.includes("import { findFlaggedIndicatorGroupLabel, getInfrastructureAssessment, shouldShowInfrastructureWarning } from '../services/infrastructureGuard.js'"), true)
   assert.equal(source.includes('infrastructure = {}'), true)
   assert.equal(source.includes('const assessment = getInfrastructureAssessment(ioc, infrastructure)'), true)
   assert.equal(source.includes('const showWarning = shouldShowInfrastructureWarning(assessment)'), true)
@@ -947,6 +948,35 @@ test('Include Anyway override control renders in the infrastructure details pane
 
   assert.equal(appSource.includes('onToggleBlockingOverride={handleToggleBlockingOverride}'), true)
   assert.equal(appSource.includes('blockingOverrides={blockingOverrides}'), true)
+})
+
+test('Review flagged IPs navigation decouples group expansion from scrolling using a pending target, not a hardcoded delay', () => {
+  const source = readFileSync(indicatorResultsPath, 'utf8')
+
+  // Expansion and the scroll target are set together, but the scroll itself is not.
+  assert.equal(source.includes('const [pendingScrollGroupLabel, setPendingScrollGroupLabel] = useState(null)'), true)
+  assert.equal(source.includes('setPendingScrollGroupLabel(flaggedGroupLabel)'), true)
+
+  // The scroll runs in a separate effect keyed on the pending target, after React commits the expand.
+  assert.equal(source.includes("}, [pendingScrollGroupLabel])"), true)
+  assert.equal(source.includes('window.requestAnimationFrame(() => {'), true)
+  assert.equal(source.includes('setPendingScrollGroupLabel(null)'), true)
+
+  // No arbitrary timing fixes in the scroll-to-flagged-infrastructure flow specifically.
+  const scrollEffectStart = source.indexOf('const scrollToFlaggedInfrastructure = useCallback')
+  const scrollEffectEnd = source.indexOf("}, [pendingScrollGroupLabel])")
+  const scrollFlowSource = source.slice(scrollEffectStart, scrollEffectEnd)
+  assert.notEqual(scrollEffectStart, -1)
+  assert.equal(scrollFlowSource.includes('setTimeout'), false)
+
+  // The group-finding decision itself is a pure, separately-tested helper (not inlined).
+  assert.equal(source.includes('findFlaggedIndicatorGroupLabel(groupedIndicators, infrastructure)'), true)
+})
+
+test('findFlaggedIndicatorGroupLabel is a pure helper reused by the scroll-to-flagged-infrastructure flow', () => {
+  const guardSource = readFileSync(infrastructureGuardPath, 'utf8')
+
+  assert.equal(guardSource.includes('export function findFlaggedIndicatorGroupLabel(groupedIndicators, infrastructure) {'), true)
 })
 
 test('Detection Summary and KQL/query generation are not affected by blocking-export filtering', () => {
