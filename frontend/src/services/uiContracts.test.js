@@ -750,6 +750,47 @@ test('Analysis Options section has a quiet top divider instead of a nested card'
   assert.equal(rule.includes('border-top: 1px solid var(--border-subtle);'), true)
 })
 
+test('Defender export settings section is renamed with export-scoped helper text, CrowdStrike heading is untouched', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  assert.equal(source.includes("{showDefenderControls ? 'Defender Export Settings' : 'Analysis Options'}"), true)
+  assert.equal(
+    source.includes('These settings are applied to the generated Microsoft Defender IOC CSV file.'),
+    true,
+  )
+
+  // The helper text only renders for the Defender workflow, and the heading itself stays a
+  // single shared element (one source of truth), not a duplicated Defender-only heading.
+  const helperTextIndex = source.indexOf('These settings are applied to the generated Microsoft Defender IOC CSV file.')
+  const helperGateIndex = source.lastIndexOf('{showDefenderControls && (', helperTextIndex)
+  assert.notEqual(helperGateIndex, -1)
+  assert.equal((source.match(/analysis-options-heading-row/g) || []).length, 1)
+
+  // No new CSS class was introduced for the helper text - it reuses the existing muted style.
+  assert.equal(source.includes('<p className="muted">These settings are applied'), true)
+})
+
+test('Campaign Name and Default Category remain in the Defender export settings section, unmoved', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  const headingIndex = source.indexOf('analysis-options-heading-row')
+  const campaignIndex = source.indexOf('htmlFor="campaignNameInput"')
+  const categoryIndex = source.indexOf('htmlFor="defaultCategorySelect"')
+
+  assert.notEqual(headingIndex, -1)
+  assert.notEqual(campaignIndex, -1)
+  assert.notEqual(categoryIndex, -1)
+  assert.ok(headingIndex < campaignIndex, 'Campaign Name must render below the section heading')
+  assert.ok(campaignIndex < categoryIndex, 'Default Category must render after Campaign Name, as before')
+
+  // Behavior/state wiring for both fields is unchanged.
+  assert.equal(source.includes('value={campaignName}'), true)
+  assert.equal(source.includes('onChange={(event) => onCampaignNameChange(event.target.value)}'), true)
+  assert.equal(source.includes('value={defaultCategory}'), true)
+  assert.equal(source.includes('onValueChange={onDefaultCategoryChange}'), true)
+  assert.equal(source.includes('options={DEFENDER_CATEGORY_OPTIONS}'), true)
+})
+
 test('Clear button is quiet at rest and strengthens on hover, focus, and active', () => {
   const cssSource = readFileSync(appStylesPath, 'utf8')
 
@@ -1017,7 +1058,7 @@ test('Refresh page explicitly reloads the current page and is never triggered au
   assert.equal(source.includes('useEffect(() => {\n    window.location.reload()'), false)
 })
 
-test('Lookback control is removed from the Analysis Options section of the Control Panel', () => {
+test('Lookback control is removed from the Control Panel export settings section', () => {
   const source = readFileSync(controlPanelPath, 'utf8')
 
   assert.equal(source.includes('lookbackSelect'), false)

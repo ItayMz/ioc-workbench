@@ -218,7 +218,12 @@ function ControlPanel({
         )}
 
         <div className="control-row control-row-column analysis-options-heading-row">
-          <label className="field-label analysis-options-label">Analysis Options</label>
+          <label className="field-label analysis-options-label">
+            {showDefenderControls ? 'Defender Export Settings' : 'Analysis Options'}
+          </label>
+          {showDefenderControls && (
+            <p className="muted">These settings are applied to the generated Microsoft Defender IOC CSV file.</p>
+          )}
         </div>
 
       {showDefenderControls && (
