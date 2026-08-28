@@ -13,12 +13,14 @@ import KqlCards from './components/KqlCards'
 import LoadingSpinner from './components/LoadingSpinner'
 import AnalystPlaybook from './components/AnalystPlaybook'
 import SummaryCards from './components/SummaryCards'
+import ThemedSelect from './components/ThemedSelect'
 import ToastMessage from './components/ToastMessage'
 import {
   BACKEND_CONNECTION_STATES,
   getBackendStatusContent,
   isBackendConnected,
   runRequestWithSingleHealthRecovery,
+  shouldShowBackendRefreshAction,
   shouldShowBackendSpinner,
   shouldDisableBackendActions,
   waitForBackendAvailability,
@@ -39,6 +41,7 @@ import {
   shouldAttemptLookbackRefresh,
 } from './services/lookbackRefresh.js'
 import { getDetectedIndicators } from './services/indicatorPresentation.js'
+import { getVisibleKqlCards } from './services/kqlCardsPresentation.js'
 import {
   buildAdditionalInvestigationMessage,
 } from './services/additionalInvestigationGuidance.js'
@@ -167,6 +170,7 @@ function App() {
   const backendActionsDisabled = shouldDisableBackendActions(backendConnectionState, isProcessingInputs)
   const backendStatusContent = getBackendStatusContent(backendConnectionState)
   const showBackendStatusSpinner = shouldShowBackendSpinner(backendConnectionState)
+  const showBackendRefreshAction = shouldShowBackendRefreshAction(backendConnectionState)
   const detectedIndicators = getDetectedIndicators(parseResult?.indicators)
   const showIndicatorResults = Boolean(parseResult) && detectedIndicators.length > 0 && !isProcessingInputs
   const crowdStrikeCampaignName = campaignName || detectedCampaignName || ''
@@ -185,6 +189,7 @@ function App() {
   const qradarExportTitle = !isDefenderExporting && qradarEligibleCount === 0 ? 'No IPv4 indicators are available for QRadar export.' : undefined
   const validDetectedCount = getValidDetectedCount(parseResult)
   const queryCount = parseResult?.kqlQueries?.length || 0
+  const hasVisibleKqlCards = getVisibleKqlCards(parseResult?.kqlQueries).length > 0
   const showAnalystPlaybook = shouldShowAnalystPlaybook(parseResult?.indicators)
   const flaggedInfrastructureCount = Object.values(parseResult?.infrastructure || {}).filter(
     (assessment) => assessment?.blocking_assessment === 'not_recommended',
@@ -936,21 +941,23 @@ function App() {
           {backendStatusContent.description && (
             <p className="muted backend-status-description">{backendStatusContent.description}</p>
           )}
+          {showBackendRefreshAction && (
+            <button type="button" className="backend-status-refresh-button" onClick={() => window.location.reload()}>
+              Refresh page
+            </button>
+          )}
         </section>
       )}
 
       <ControlPanel
         rawText={rawText}
-        lookbackDays={lookbackDays}
         campaignName={campaignName}
         defaultCategory={defaultCategory}
         workflowMode={workflowMode}
         processingInFlight={isProcessing}
         uploadingInFlight={isUploading}
         exportInFlight={isDefenderExporting}
-        lookbackRefreshing={isLookbackRefreshing}
         onRawTextChange={setRawText}
-        onLookbackChange={handleLookbackChange}
         onCampaignNameChange={setCampaignName}
         onDefaultCategoryChange={setDefaultCategory}
         onWorkflowModeChange={setWorkflowMode}
@@ -1029,18 +1036,55 @@ function App() {
               }}
             />
           )}
-          <div key={displayedWorkflowPresentation.mode} className={`workflow-content-transition workflow-content-transition-${workflowTransitionPhase}`}>
-            {displayedWorkflowPresentation.isDefender ? (
-              <KqlCards queries={parseResult.kqlQueries} />
-            ) : (
+        </>
+      )}
+
+      {!isProcessingInputs && (
+        <div key={displayedWorkflowPresentation.mode} className={`workflow-content-transition workflow-content-transition-${workflowTransitionPhase}`}>
+          {displayedWorkflowPresentation.isDefender ? (
+            <>
+              <section className="card defender-lookback-panel">
+                <div className="section-header">
+                  <h2>Sweep Queries</h2>
+                </div>
+                <div className="control-row analysis-option-row">
+                  <label className="field-label" htmlFor="lookbackSelect">Lookback</label>
+                  <ThemedSelect
+                    id="lookbackSelect"
+                    label="Lookback"
+                    value={lookbackDays}
+                    onValueChange={(nextValue) => handleLookbackChange(Number(nextValue))}
+                    disabled={isProcessingInputs || isLookbackRefreshing}
+                    options={[
+                      { value: 7, label: 'Last 7 days' },
+                      { value: 30, label: 'Last 30 days' },
+                      { value: 90, label: 'Last 90 days' },
+                      { value: 180, label: 'Last 180 days' },
+                      { value: 365, label: 'Last 365 days' },
+                    ]}
+                  />
+                </div>
+                <p className="muted defender-lookback-note">
+                  Determines how far back Microsoft Defender searches for activity related to
+                  the detected indicators. This setting affects the generated sweep queries only.
+                </p>
+              </section>
+              {hasVisibleKqlCards ? (
+                <KqlCards queries={parseResult.kqlQueries} />
+              ) : (
+                <p className="muted defender-sweep-queries-empty-state">Analyze IOCs to generate Defender sweep queries.</p>
+              )}
+            </>
+          ) : (
+            parseResult && (
               <>
                 <CrowdStrikeResults indicators={parseResult.indicators} />
                 <AdditionalInvestigationCard message={additionalInvestigationMessage} />
               </>
-            )}
-            {showAnalystPlaybook && <AnalystPlaybook playbook={playbook} />}
-          </div>
-        </>
+            )
+          )}
+          {showAnalystPlaybook && <AnalystPlaybook playbook={playbook} />}
+        </div>
       )}
 
       <AppFooter onOpenShortcuts={() => setAboutOpen(true)} />

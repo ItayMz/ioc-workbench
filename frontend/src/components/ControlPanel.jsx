@@ -6,16 +6,13 @@ import ThemedSelect from './ThemedSelect.jsx'
 
 function ControlPanel({
   rawText,
-  lookbackDays,
   campaignName,
   defaultCategory,
   workflowMode,
   processingInFlight,
   uploadingInFlight,
   exportInFlight,
-  lookbackRefreshing,
   onRawTextChange,
-  onLookbackChange,
   onCampaignNameChange,
   onDefaultCategoryChange,
   onWorkflowModeChange,
@@ -235,26 +232,6 @@ function ControlPanel({
             onChange={(event) => onCampaignNameChange(event.target.value)}
             placeholder="Optional campaign name"
             disabled={isProcessingInputs}
-          />
-        </div>
-      )}
-
-      {showDefenderControls && (
-        <div className="control-row analysis-option-row">
-          <label className="field-label" htmlFor="lookbackSelect">Lookback</label>
-          <ThemedSelect
-            id="lookbackSelect"
-            label="Lookback"
-            value={lookbackDays}
-            onValueChange={(nextValue) => onLookbackChange(Number(nextValue))}
-            disabled={isProcessingInputs || lookbackRefreshing}
-            options={[
-              { value: 7, label: 'Last 7 days' },
-              { value: 30, label: 'Last 30 days' },
-              { value: 90, label: 'Last 90 days' },
-              { value: 180, label: 'Last 180 days' },
-              { value: 365, label: 'Last 365 days' },
-            ]}
           />
         </div>
       )}

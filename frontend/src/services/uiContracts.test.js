@@ -184,10 +184,9 @@ test('Control panel keeps canonical default category values while using explicit
   assert.equal(source.includes('onValueChange={onDefaultCategoryChange}'), true)
 })
 
-test('Control panel uses value-preserving lookback and severity select handlers', () => {
+test('Control panel uses a value-preserving severity select handler', () => {
   const source = readFileSync(controlPanelPath, 'utf8')
 
-  assert.equal(source.includes('onValueChange={(nextValue) => onLookbackChange(Number(nextValue))}'), true)
   assert.equal(source.includes('onValueChange={onCrowdStrikeSeverityChange}'), true)
 })
 
@@ -986,5 +985,177 @@ test('Detection Summary and KQL/query generation are not affected by blocking-ex
   assert.equal(appSource.includes('queries={parseResult.kqlQueries}'), true)
   // IndicatorResults (Detected Indicators + copy) still receives the full, unfiltered indicator list.
   assert.equal(appSource.includes('indicators={parseResult.indicators}'), true)
+})
+
+test('Backend status banner renders a Refresh page action only for the unavailable state', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const backendHealthImportBlock = source.slice(source.indexOf('} from \'./services/backendHealth.js\'') - 400, source.indexOf('} from \'./services/backendHealth.js\''))
+  assert.equal(backendHealthImportBlock.includes('shouldShowBackendRefreshAction'), true)
+  assert.equal(source.includes('const showBackendRefreshAction = shouldShowBackendRefreshAction(backendConnectionState)'), true)
+  assert.equal(source.includes('{showBackendRefreshAction && ('), true)
+  assert.equal(source.includes('className="backend-status-refresh-button"'), true)
+  assert.equal(source.includes('Refresh page'), true)
+
+  // The action lives inside the existing backend-status section, not a second banner/component.
+  const sectionStart = source.indexOf('className={`card backend-status backend-status-${backendStatusContent.tone}`}')
+  const sectionEnd = source.indexOf('</section>', sectionStart)
+  const refreshButtonIndex = source.indexOf('backend-status-refresh-button')
+  assert.notEqual(sectionStart, -1)
+  assert.notEqual(sectionEnd, -1)
+  assert.ok(refreshButtonIndex > sectionStart && refreshButtonIndex < sectionEnd, 'Refresh action must render inside the existing backend-status section')
+})
+
+test('Refresh page explicitly reloads the current page and is never triggered automatically', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes('onClick={() => window.location.reload()}'), true)
+
+  // No effect/timer anywhere in the file calls reload on its own - it only happens from the button click.
+  const reloadOccurrences = (source.match(/window\.location\.reload\(\)/g) || []).length
+  assert.equal(reloadOccurrences, 1)
+  assert.equal(source.includes('useEffect(() => {\n    window.location.reload()'), false)
+})
+
+test('Lookback control is removed from the Analysis Options section of the Control Panel', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  assert.equal(source.includes('lookbackSelect'), false)
+  assert.equal(source.includes('lookbackDays'), false)
+  assert.equal(source.includes('onLookbackChange'), false)
+  assert.equal(source.includes('lookbackRefreshing'), false)
+  assert.equal(source.includes('>Lookback<'), false)
+})
+
+test('Lookback control renders once, inside a Sweep Queries section, directly above the generated queries', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal((source.match(/id="lookbackSelect"/g) || []).length, 1)
+  assert.equal((source.match(/const \[lookbackDays, setLookbackDays\] = useState/g) || []).length, 1)
+  assert.equal(source.includes('className="card defender-lookback-panel"'), true)
+  assert.equal(source.includes('<h2>Sweep Queries</h2>'), true)
+  assert.equal(source.includes('<label className="field-label" htmlFor="lookbackSelect">Lookback</label>'), true)
+
+  const sweepQueriesHeadingIndex = source.indexOf('<h2>Sweep Queries</h2>')
+  const lookbackIndex = source.indexOf('id="lookbackSelect"')
+  const kqlIndex = source.indexOf('queries={parseResult.kqlQueries}')
+  const crowdStrikeBranchIndex = source.indexOf(') : (', lookbackIndex)
+
+  assert.notEqual(sweepQueriesHeadingIndex, -1)
+  assert.notEqual(lookbackIndex, -1)
+  assert.notEqual(kqlIndex, -1)
+  // The heading and control sit together, immediately above the sweep queries, inside the Defender branch only.
+  assert.ok(sweepQueriesHeadingIndex < lookbackIndex, 'Sweep Queries heading must render above the Lookback control')
+  assert.ok(lookbackIndex < kqlIndex, 'Lookback control must render before the Defender sweep queries')
+  assert.ok(kqlIndex < crowdStrikeBranchIndex, 'Lookback control and sweep queries must stay inside the Defender branch')
+})
+
+test('Sweep Queries area (and Lookback within it) is visible before the first analysis, not gated on parseResult', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const parseResultGateIndex = source.indexOf('{parseResult && !isProcessingInputs && (')
+  const sweepQueriesWrapperIndex = source.indexOf('{!isProcessingInputs && (')
+  const lookbackIndex = source.indexOf('id="lookbackSelect"')
+
+  assert.notEqual(parseResultGateIndex, -1)
+  assert.notEqual(sweepQueriesWrapperIndex, -1)
+  assert.notEqual(lookbackIndex, -1)
+
+  // The Sweep Queries wrapper is its own top-level block gated only on !isProcessingInputs -
+  // not nested inside the parseResult-gated fragment - so it renders before any parse result exists.
+  assert.ok(parseResultGateIndex < sweepQueriesWrapperIndex, 'Sweep Queries wrapper must be a separate block after the parseResult-gated fragment starts')
+  assert.ok(lookbackIndex > sweepQueriesWrapperIndex, 'Lookback control must be inside the always-available Sweep Queries wrapper')
+
+  // The Lookback control itself must never appear inside the parseResult-gated fragment.
+  const parseResultGatedFragment = source.slice(parseResultGateIndex, sweepQueriesWrapperIndex)
+  assert.equal(parseResultGatedFragment.includes('lookbackSelect'), false)
+})
+
+test('Sweep Queries shows a quiet empty state before analysis, not a large empty card', () => {
+  const source = readFileSync(appPath, 'utf8')
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  assert.equal(source.includes('const hasVisibleKqlCards = getVisibleKqlCards(parseResult?.kqlQueries).length > 0'), true)
+  assert.equal(source.includes('{hasVisibleKqlCards ? ('), true)
+  assert.equal(source.includes('<KqlCards queries={parseResult.kqlQueries} />'), true)
+  assert.equal(source.includes('className="muted defender-sweep-queries-empty-state"'), true)
+  assert.equal(source.includes('Analyze IOCs to generate Defender sweep queries.'), true)
+
+  // Quiet single line, not a card/section of its own.
+  assert.equal(source.includes('<section className="card defender-sweep-queries-empty-state"'), false)
+  assert.equal(cssSource.includes('.defender-sweep-queries-empty-state {'), true)
+})
+
+test('Lookback carries a compact, visually secondary helper note explaining its scope', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes('className="muted defender-lookback-note"'), true)
+  assert.equal(
+    source.includes('Determines how far back Microsoft Defender searches for activity related to'),
+    true,
+  )
+  assert.equal(
+    source.includes('the detected indicators. This setting affects the generated sweep queries only.'),
+    true,
+  )
+
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+  assert.equal(cssSource.includes('.defender-lookback-note {'), true)
+})
+
+test('Changing Lookback still reuses the existing state and regenerates Defender sweep queries', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes('onValueChange={(nextValue) => handleLookbackChange(Number(nextValue))}'), true)
+  assert.equal(source.includes('const handleLookbackChange = async (nextLookbackDays) => {'), true)
+  assert.equal(source.includes('setLookbackDays(normalizedLookbackDays)'), true)
+  assert.equal(source.includes('buildLookbackRefreshPayload(lastSuccessfulParsePayload, normalizedLookbackDays)'), true)
+  assert.equal(source.includes('applyLookbackRefreshResult(lastSuccessfulParseResult, refreshedData)'), true)
+  assert.equal(source.includes('setParseResult(nextParseResult)'), true)
+})
+
+test('Selecting Lookback before analysis updates the same state the first Analyze request sends', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  // setLookbackDays runs unconditionally, before the refresh-eligibility check that requires
+  // an existing parse result - so it always takes effect, whether or not analysis has run yet.
+  const handlerStart = source.indexOf('const handleLookbackChange = async (nextLookbackDays) => {')
+  const eligibilityCheckIndex = source.indexOf('shouldAttemptLookbackRefresh(', handlerStart)
+  const setLookbackDaysIndex = source.indexOf('setLookbackDays(normalizedLookbackDays)', handlerStart)
+
+  assert.notEqual(handlerStart, -1)
+  assert.notEqual(eligibilityCheckIndex, -1)
+  assert.notEqual(setLookbackDaysIndex, -1)
+  assert.ok(setLookbackDaysIndex < eligibilityCheckIndex, 'lookbackDays state must update before the refresh-eligibility gate, so a pre-analysis change is never dropped')
+
+  // The same lookbackDays state closure is what the first Analyze submission sends.
+  assert.equal(source.includes('const buildCombinedPayload = useCallback(({ nextManualRawText, nextQueuedFiles }) => {'), true)
+  assert.equal(source.includes('rawText: combinedRawText,'), true)
+  assert.equal(source.includes('lookbackDays,'), true)
+  assert.equal(source.includes('}, [lookbackDays, campaignName, defaultCategory])'), true)
+})
+
+test('The default Lookback value is preserved (30 days, not 90)', () => {
+  const source = readFileSync(appPath, 'utf8')
+  const lookbackRefreshSource = readFileSync(resolve(process.cwd(), 'src/services/lookbackRefresh.js'), 'utf8')
+
+  assert.equal(source.includes("const [lookbackDays, setLookbackDays] = useState(DEFAULT_LOOKBACK_DAYS)"), true)
+  assert.equal(lookbackRefreshSource.includes('export const DEFAULT_LOOKBACK_DAYS = 30'), true)
+})
+
+test('Defender CSV export stays completely unaffected by Lookback', () => {
+  const defenderCsvSource = readFileSync(defenderCsvPath, 'utf8').toLowerCase()
+
+  assert.equal(defenderCsvSource.includes('lookback'), false)
+})
+
+test('Lookback control is not introduced into the CrowdStrike workflow', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const crowdStrikeBranchIndex = source.indexOf(') : (', source.indexOf('id="lookbackSelect"'))
+  const crowdStrikeSectionEnd = source.indexOf('{showAnalystPlaybook', crowdStrikeBranchIndex)
+  const crowdStrikeSection = source.slice(crowdStrikeBranchIndex, crowdStrikeSectionEnd)
+
+  assert.equal(crowdStrikeSection.includes('lookbackSelect'), false)
 })
 

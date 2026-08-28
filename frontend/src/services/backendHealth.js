@@ -46,14 +46,18 @@ export function getBackendStatusContent(state) {
 
   return {
     label: 'Backend status',
-    title: 'Backend is currently unavailable. Please try again shortly.',
-    description: '',
+    title: 'Backend connection lost',
+    description: 'The backend may have gone inactive after a period of inactivity. Refresh the page to reconnect and try again.',
     tone: 'unavailable',
   }
 }
 
 export function isBackendConnected(state) {
   return state === BACKEND_CONNECTION_STATES.CONNECTED
+}
+
+export function shouldShowBackendRefreshAction(state) {
+  return state === BACKEND_CONNECTION_STATES.UNAVAILABLE
 }
 
 export function shouldShowBackendSpinner(state) {
@@ -70,6 +74,14 @@ export function isLikelyNetworkError(error) {
   }
 
   if (error instanceof TypeError) {
+    return true
+  }
+
+  // fetch(..., { signal: AbortSignal.timeout(ms) }) rejects with a DOMException
+  // named "TimeoutError" (or "AbortError" for a manually aborted request) rather
+  // than a TypeError, so a request timeout must be classified as a connectivity
+  // failure the same way a dropped connection is.
+  if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
     return true
   }
 
@@ -95,7 +107,16 @@ export async function waitForBackendAvailability({
         : BACKEND_CONNECTION_STATES.WAKING,
     )
 
-    const isHealthy = await checkBackendHealth()
+    // A rejected health check (connection refused, DNS failure, timeout, ...) is itself
+    // evidence the backend is still unavailable, not a bug in the polling loop - it must
+    // not escape uncaught, or the loop would abort before ever reaching UNAVAILABLE.
+    let isHealthy = false
+    try {
+      isHealthy = await checkBackendHealth()
+    } catch {
+      isHealthy = false
+    }
+
     if (isHealthy) {
       onStateChange?.(BACKEND_CONNECTION_STATES.CONNECTED)
       return true

@@ -2,6 +2,11 @@ import { parseUploadedFiles, resolveCampaignName } from './uploadParser.js'
 
 const API_BASE_URL = (import.meta.env && import.meta.env.VITE_API_BASE_URL) || 'http://localhost:8000'
 
+// Bounds how long a hung connection can block the UI before it is treated as a
+// connectivity failure and routed into the existing backend health recovery flow.
+const HEALTH_CHECK_TIMEOUT_MS = 8000
+const REQUEST_TIMEOUT_MS = 30000
+
 async function parseJsonResponse(response) {
   let payload = null
 
@@ -32,6 +37,7 @@ export async function parseIocs(rawText, lookbackDays, campaignName = null) {
       lookbackDays,
       campaignName: resolvedCampaignName,
     }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
 
   return parseJsonResponse(response)
@@ -40,6 +46,7 @@ export async function parseIocs(rawText, lookbackDays, campaignName = null) {
 export async function checkBackendHealth() {
   const response = await fetch(`${API_BASE_URL}/`, {
     method: 'GET',
+    signal: AbortSignal.timeout(HEALTH_CHECK_TIMEOUT_MS),
   })
 
   const payload = await parseJsonResponse(response)
@@ -61,6 +68,7 @@ export async function parseIocsWithMetadata({ rawText, lookbackDays, campaignNam
       defaultCategory,
       iocMetadata,
     }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
 
   return parseJsonResponse(response)

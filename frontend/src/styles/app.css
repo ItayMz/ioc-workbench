@@ -780,6 +780,20 @@ button:disabled {
   font-size: 0.86rem;
 }
 
+.defender-lookback-panel {
+  margin-bottom: 1rem;
+}
+
+.defender-lookback-note {
+  margin: 0.5rem 0 0;
+  max-width: 68ch;
+  font-size: 0.86rem;
+}
+
+.defender-sweep-queries-empty-state {
+  font-size: 0.9rem;
+}
+
 .crowdstrike-eligibility-note {
   margin-top: 0.8rem;
 }
@@ -828,6 +842,10 @@ button:disabled {
 .backend-status-description {
   margin-top: 0.35rem;
   font-size: 0.88rem;
+}
+
+.backend-status-refresh-button {
+  margin-top: 0.6rem;
 }
 
 .backend-status-checking,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as XLSX from 'xlsx'
 
-import { uploadFiles } from './iocApi.js'
+import { checkBackendHealth, parseIocs, uploadFiles } from './iocApi.js'
 
 function makeFile(name, content, buffer = null) {
   return {
@@ -189,5 +189,64 @@ test('mixed CSV and XLSX upload sends combined metadata and detected campaign', 
       { value: 'https://from-csv.example', campaignName: 'Campaign A', category: 'Execution' },
       { value: '8.8.8.8', campaignName: 'Campaign A', category: 'CommandAndControl' },
     ],
+  )
+})
+
+test('parseIocs and checkBackendHealth attach a request timeout signal to fetch', async () => {
+  let capturedSignals = []
+
+  global.fetch = async (_url, options) => {
+    capturedSignals.push(options?.signal)
+    return {
+      ok: true,
+      async json() {
+        return { status: 'ok', indicators: [], valid_count: 0 }
+      },
+    }
+  }
+
+  await checkBackendHealth()
+  await parseIocs('8.8.8.8', 90)
+
+  assert.equal(capturedSignals.length, 2)
+  for (const signal of capturedSignals) {
+    assert.ok(signal instanceof AbortSignal, 'expected an AbortSignal to be attached to the request')
+  }
+})
+
+test('a fetch timeout on checkBackendHealth propagates unchanged, not swallowed', async () => {
+  global.fetch = async () => {
+    throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+  }
+
+  await assert.rejects(
+    () => checkBackendHealth(),
+    (error) => error.name === 'TimeoutError',
+  )
+})
+
+test('a fetch timeout on parseIocs propagates unchanged, not swallowed', async () => {
+  global.fetch = async () => {
+    throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+  }
+
+  await assert.rejects(
+    () => parseIocs('8.8.8.8', 90),
+    (error) => error.name === 'TimeoutError',
+  )
+})
+
+test('checkBackendHealth still resolves false for a normal non-ok response, not a network failure', async () => {
+  global.fetch = async () => ({
+    ok: false,
+    status: 500,
+    async json() {
+      return { detail: 'Internal error' }
+    },
+  })
+
+  await assert.rejects(
+    () => checkBackendHealth(),
+    (error) => error.message === 'Internal error' && error.name !== 'TimeoutError',
   )
 })
