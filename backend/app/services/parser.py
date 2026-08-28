@@ -30,6 +30,10 @@ LABELS = {
 }
 
 SEPARATORS = {",", ";", ":", "|", "(", ")", "[", "]", "{", "}"}
+# ":" is excluded from the leading side so standalone IPv6 tokens (e.g. "::1", "[::1]")
+# survive extraction intact; trailing ":" is still stripped (e.g. "1.2.3.4:" from prose).
+_TOKEN_LEADING_STRIP_CHARS = "()[]{};,'\""
+_TOKEN_TRAILING_STRIP_CHARS = "()[]{}:;,'\""
 MAX_LINE_LENGTH = 8192
 MAX_UPLOAD_FILE_SIZE_BYTES = 5 * 1024 * 1024
 MAX_RAW_TEXT_SIZE_BYTES = 5 * 1024 * 1024
@@ -114,7 +118,7 @@ def _extract_candidates(raw_text: str) -> list[str]:
         cleaned = re.sub(r"(?i)\b(?:url|domain|ip|address|ioc|indicators?|indicator)\b", "", cleaned)
 
         for token in re.split(r"[\s,;|]+", cleaned):
-            normalized_token = token.strip("()[]{}:;,'\"")
+            normalized_token = token.lstrip(_TOKEN_LEADING_STRIP_CHARS).rstrip(_TOKEN_TRAILING_STRIP_CHARS)
             if not normalized_token:
                 continue
 
@@ -234,6 +238,15 @@ def _prepare_text_from_xlsx_upload(file_bytes: bytes) -> str:
     return "\n".join(normalized_lines)
 
 
+def _is_non_actionable_ip(ip_obj) -> bool:
+    """True for private, loopback, or link-local addresses (IPv4 and IPv6 alike).
+
+    These are syntactically valid IPs but never point at real, internet-routable
+    attacker infrastructure, so they should not be treated as actionable IOCs.
+    """
+    return ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local
+
+
 def parse_ioc(value: str) -> ParsedIOC:
     if value is None:
         value = ""
@@ -257,6 +270,8 @@ def parse_ioc(value: str) -> ParsedIOC:
             reason="line_too_long",
         )
 
+    non_actionable_ip = False
+
     if re.fullmatch(r"[0-9a-fA-F]{32}", refanged_value):
         indicator_type = IndicatorType.FILE_MD5
     elif re.fullmatch(r"[0-9a-fA-F]{40}", refanged_value):
@@ -265,8 +280,9 @@ def parse_ioc(value: str) -> ParsedIOC:
         indicator_type = IndicatorType.FILE_SHA256
     else:
         try:
-            ip_address(refanged_value)
+            parsed_ip = ip_address(refanged_value)
             indicator_type = IndicatorType.IP_ADDRESS
+            non_actionable_ip = _is_non_actionable_ip(parsed_ip)
         except ValueError:
             if re.fullmatch(r"https?://.+", refanged_value):
                 indicator_type = IndicatorType.URL
@@ -277,8 +293,12 @@ def parse_ioc(value: str) -> ParsedIOC:
             else:
                 indicator_type = None
 
-    valid = indicator_type is not None
-    reason = None if valid else "unsupported_indicator"
+    if non_actionable_ip:
+        valid = False
+        reason = "non_actionable_ip_address"
+    else:
+        valid = indicator_type is not None
+        reason = None if valid else "unsupported_indicator"
 
     action = None
     category = None

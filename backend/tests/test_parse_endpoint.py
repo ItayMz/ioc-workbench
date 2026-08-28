@@ -285,6 +285,49 @@ def test_parse_endpoint_includes_processing_summary_counts():
     assert response.summary.queriesGenerated == 2
 
 
+def test_parse_endpoint_excludes_non_actionable_ips_from_downstream_processing():
+    response = parse_bulk_iocs(
+        ParseRequest(
+            raw_text="8.8.8.8 127.0.0.1 1.1.1.1 192.168.1.1 10.0.0.5 172.16.5.5 169.254.10.10 fe80::1 fc00::1 ::1"
+        )
+    )
+
+    assert response.total_count == 10
+    assert response.valid_count == 2
+    assert response.invalid_count == 8
+
+    valid_values = {indicator.refanged_value for indicator in response.indicators if indicator.valid}
+    assert valid_values == {"8.8.8.8", "1.1.1.1"}
+
+    non_actionable_values = {
+        indicator.refanged_value: indicator.reason
+        for indicator in response.indicators
+        if not indicator.valid
+    }
+    assert non_actionable_values == {
+        "127.0.0.1": "non_actionable_ip_address",
+        "192.168.1.1": "non_actionable_ip_address",
+        "10.0.0.5": "non_actionable_ip_address",
+        "172.16.5.5": "non_actionable_ip_address",
+        "169.254.10.10": "non_actionable_ip_address",
+        "fe80::1": "non_actionable_ip_address",
+        "fc00::1": "non_actionable_ip_address",
+        "::1": "non_actionable_ip_address",
+    }
+
+    # Only the two public IPs should reach counts, KQL generation, and Infrastructure Guard.
+    assert response.counts_by_type == {"IpAddress": 2}
+    assert response.summary.ipv4 == 2
+    assert response.summary.ipv6 == 0
+    assert response.kqlQueries["ip"] is not None
+    assert "8.8.8.8" in response.kqlQueries["ip"]["query"]
+    assert "1.1.1.1" in response.kqlQueries["ip"]["query"]
+    assert "127.0.0.1" not in response.kqlQueries["ip"]["query"]
+    assert "192.168.1.1" not in response.kqlQueries["ip"]["query"]
+
+    assert set(response.infrastructure.keys()) == {"8.8.8.8", "1.1.1.1"}
+
+
 def test_large_mixed_ioc_input_completes_quickly():
     large_input = []
     for index in range(10000):

@@ -292,6 +292,110 @@ def test_prepare_text_xlsx_path_rejects_false_positive_domains_after_parsing():
     assert by_value["https://aisrael.org"].indicator_type is IndicatorType.URL
 
 
+def test_parse_ioc_marks_private_and_loopback_ipv4_as_non_actionable():
+    non_actionable_values = [
+        "127.0.0.1",
+        "10.0.0.5",
+        "172.16.5.5",
+        "192.168.1.1",
+        "169.254.10.10",
+    ]
+
+    for value in non_actionable_values:
+        parsed = parse_ioc(value)
+        assert parsed.indicator_type is IndicatorType.IP_ADDRESS
+        assert parsed.valid is False
+        assert parsed.reason == "non_actionable_ip_address"
+
+
+def test_parse_ioc_marks_private_and_loopback_ipv6_as_non_actionable():
+    non_actionable_values = ["::1", "fe80::1", "fc00::1"]
+
+    for value in non_actionable_values:
+        parsed = parse_ioc(value)
+        assert parsed.indicator_type is IndicatorType.IP_ADDRESS
+        assert parsed.valid is False
+        assert parsed.reason == "non_actionable_ip_address"
+
+
+def test_parse_ioc_keeps_public_ips_actionable():
+    for value in ["8.8.8.8", "1.1.1.1"]:
+        parsed = parse_ioc(value)
+        assert parsed.indicator_type is IndicatorType.IP_ADDRESS
+        assert parsed.valid is True
+        assert parsed.reason is None
+
+
+def test_parse_ioc_does_not_affect_urls_containing_private_ips():
+    parsed = parse_ioc("http://127.0.0.1/admin")
+
+    assert parsed.indicator_type is IndicatorType.URL
+    assert parsed.valid is True
+    assert parsed.reason is None
+
+
+def test_parse_bulk_text_excludes_non_actionable_ips_from_valid_output():
+    indicators = parse_bulk_text("127.0.0.1\n8.8.8.8\n192.168.1.1\nfe80::1\n1.1.1.1")
+    valid_values = [indicator.refanged_value for indicator in indicators if indicator.valid]
+
+    assert valid_values == ["8.8.8.8", "1.1.1.1"]
+
+    non_actionable = {indicator.refanged_value: indicator for indicator in indicators if not indicator.valid}
+    assert non_actionable["127.0.0.1"].reason == "non_actionable_ip_address"
+    assert non_actionable["192.168.1.1"].reason == "non_actionable_ip_address"
+    assert non_actionable["fe80::1"].reason == "non_actionable_ip_address"
+
+
+def test_extract_candidates_preserves_standalone_ipv6_addresses():
+    assert parser_service._extract_candidates("::1") == ["::1"]
+    assert parser_service._extract_candidates("[::1]") == ["::1"]
+    assert parser_service._extract_candidates("fe80::1 fc00::1 2001:db8::1") == [
+        "fe80::1",
+        "fc00::1",
+        "2001:db8::1",
+    ]
+
+
+def test_extract_candidates_still_strips_trailing_colon_from_prose():
+    # Regression: trailing ":" used as a label/list separator in freeform prose (not part of
+    # an IPv6 address) must still be stripped, e.g. "1.2.3.4: suspicious host".
+    assert parser_service._extract_candidates("the address 1.2.3.4: suspicious") == [
+        "the",
+        "1.2.3.4",
+        "suspicious",
+    ]
+
+
+def test_extract_candidates_still_strips_surrounding_punctuation_for_normal_iocs():
+    candidates = parser_service._extract_candidates(
+        "IP Address: 1.2.3.4\nIndicators: evil.com, 8.8.8.8; hxxps://bad.com/login"
+    )
+
+    assert candidates == ["1.2.3.4", "evil.com", "8.8.8.8", "hxxps://bad.com/login"]
+
+
+def test_parse_bulk_text_standalone_ipv6_loopback_reaches_parse_ioc_intact():
+    indicators = parse_bulk_text("::1")
+
+    assert len(indicators) == 1
+    assert indicators[0].refanged_value == "::1"
+    assert indicators[0].indicator_type is IndicatorType.IP_ADDRESS
+    assert indicators[0].valid is False
+    assert indicators[0].reason == "non_actionable_ip_address"
+
+
+def test_parse_bulk_text_excludes_standalone_ipv6_loopback_from_mixed_input():
+    indicators = parse_bulk_text("8.8.8.8 ::1 1.1.1.1")
+    valid_values = [indicator.refanged_value for indicator in indicators if indicator.valid]
+
+    assert valid_values == ["8.8.8.8", "1.1.1.1"]
+
+    loopback = next(indicator for indicator in indicators if indicator.refanged_value == "::1")
+    assert loopback.indicator_type is IndicatorType.IP_ADDRESS
+    assert loopback.valid is False
+    assert loopback.reason == "non_actionable_ip_address"
+
+
 def test_parse_ioc_rejects_extremely_long_input_without_crashing():
     parsed = parse_ioc("x" * 20000)
 
