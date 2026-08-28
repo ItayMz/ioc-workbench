@@ -16,7 +16,7 @@ Frontend:
 
 * React
 * Vite
-* TypeScript
+* JavaScript (JSX)
 * Tailwind CSS
 * Radix UI components
 
