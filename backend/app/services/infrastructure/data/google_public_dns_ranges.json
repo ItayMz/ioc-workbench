@@ -1,0 +1,16 @@
+{
+  "provider": "Google",
+  "source": "Google Public DNS documented resolver addresses",
+  "source_reference": "https://developers.google.com/speed/public-dns/docs/using",
+  "fetched_at": "2026-08-28T00:00:00Z",
+  "services": [
+    {
+      "service": "Google Public DNS",
+      "infrastructure_type": "public_dns",
+      "cidrs": [
+        "8.8.8.8/32",
+        "8.8.4.4/32"
+      ]
+    }
+  ]
+}

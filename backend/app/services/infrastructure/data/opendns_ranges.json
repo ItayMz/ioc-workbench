@@ -1,0 +1,16 @@
+{
+  "provider": "OpenDNS",
+  "source": "Cisco OpenDNS documented public resolver addresses",
+  "source_reference": "https://support.opendns.com/hc/en-us/articles/227986667-Using-OpenDNS-Overview",
+  "fetched_at": "2026-08-28T00:00:00Z",
+  "services": [
+    {
+      "service": "OpenDNS Public DNS",
+      "infrastructure_type": "public_dns",
+      "cidrs": [
+        "208.67.222.222/32",
+        "208.67.220.220/32"
+      ]
+    }
+  ]
+}

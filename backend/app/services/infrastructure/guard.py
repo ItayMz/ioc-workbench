@@ -9,13 +9,26 @@ from app.models.infrastructure import InfrastructureAssessment
 from app.models.ioc import ParsedIOC
 from app.services.infrastructure.providers.base import ProviderRange
 from app.services.infrastructure.providers.cloudflare import CloudflareProvider
+from app.services.infrastructure.providers.cloudfront import AWSCloudFrontProvider
 from app.services.infrastructure.providers.fastly import FastlyProvider
 from app.services.infrastructure.providers.github import GitHubPagesProvider
+from app.services.infrastructure.providers.google_public_dns import GooglePublicDnsProvider
 from app.services.infrastructure.providers.microsoft import MicrosoftProvider
+from app.services.infrastructure.providers.opendns import OpenDnsProvider
+from app.services.infrastructure.providers.quad9 import Quad9Provider
 
 logger = logging.getLogger(__name__)
 
-_PROVIDERS = [GitHubPagesProvider(), CloudflareProvider(), FastlyProvider(), MicrosoftProvider()]
+_PROVIDERS = [
+    GitHubPagesProvider(),
+    CloudflareProvider(),
+    FastlyProvider(),
+    MicrosoftProvider(),
+    AWSCloudFrontProvider(),
+    GooglePublicDnsProvider(),
+    Quad9Provider(),
+    OpenDnsProvider(),
+]
 
 _SHARED_INFRASTRUCTURE_REASON = (
     "This address is part of {service} shared infrastructure. Blocking it at the "

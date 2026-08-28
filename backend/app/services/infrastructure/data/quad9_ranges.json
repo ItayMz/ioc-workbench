@@ -1,0 +1,16 @@
+{
+  "provider": "Quad9",
+  "source": "Quad9 documented public resolver addresses",
+  "source_reference": "https://quad9.net/service/service-addresses-and-features",
+  "fetched_at": "2026-08-28T00:00:00Z",
+  "services": [
+    {
+      "service": "Quad9 Public DNS",
+      "infrastructure_type": "public_dns",
+      "cidrs": [
+        "9.9.9.9/32",
+        "149.112.112.112/32"
+      ]
+    }
+  ]
+}
