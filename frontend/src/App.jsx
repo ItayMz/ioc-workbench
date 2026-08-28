@@ -733,12 +733,24 @@ function App() {
       }
 
       if (event.key === 'Escape') {
-        event.preventDefault()
         if (aboutOpen) {
+          event.preventDefault()
           setAboutOpen(false)
           return
         }
 
+        // Editable targets (text fields, contenteditable) own their own Escape behavior -
+        // the global Clear shortcut must not fire, and this handler must not intervene
+        // (no preventDefault, no forced blur) so native/editor Escape handling still applies.
+        const targetTagName = event.target?.tagName
+        const isEditableTarget = targetTagName === 'INPUT'
+          || targetTagName === 'TEXTAREA'
+          || Boolean(event.target?.isContentEditable)
+        if (isEditableTarget) {
+          return
+        }
+
+        event.preventDefault()
         handleClear()
         return
       }

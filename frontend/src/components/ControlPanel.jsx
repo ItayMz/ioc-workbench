@@ -119,12 +119,13 @@ function ControlPanel({
         <p className="muted">Select the target workflow first, then provide indicators for analysis.</p>
       </div>
 
-      <div className="workflow-selector" role="tablist" aria-label="Workflow selector">
+      <div className="workflow-selector" role="group" aria-label="Workflow selector">
         <button
           type="button"
           className={`workflow-badge-button workflow-badge-button-defender${workflowMode === WORKFLOW_MODE.DEFENDER ? ' active' : ''}`}
           onClick={() => onWorkflowModeChange(WORKFLOW_MODE.DEFENDER)}
           disabled={isProcessingInputs}
+          aria-pressed={workflowMode === WORKFLOW_MODE.DEFENDER}
         >
           <Icon name="defender" className="inline-icon" /> Microsoft Defender
         </button>
@@ -133,6 +134,7 @@ function ControlPanel({
           className={`workflow-badge-button workflow-badge-button-crowdstrike${workflowMode === WORKFLOW_MODE.CROWDSTRIKE ? ' active' : ''}`}
           onClick={() => onWorkflowModeChange(WORKFLOW_MODE.CROWDSTRIKE)}
           disabled={isProcessingInputs}
+          aria-pressed={workflowMode === WORKFLOW_MODE.CROWDSTRIKE}
         >
           <Icon name="crowdstrike" className="inline-icon" /> CrowdStrike
         </button>

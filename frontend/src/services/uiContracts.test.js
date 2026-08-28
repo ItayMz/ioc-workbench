@@ -1200,3 +1200,97 @@ test('Lookback control is not introduced into the CrowdStrike workflow', () => {
   assert.equal(crowdStrikeSection.includes('lookbackSelect'), false)
 })
 
+test('Escape key: editable targets (input, textarea, contenteditable) are excluded from the global Clear shortcut', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const escapeBlockStart = source.indexOf("if (event.key === 'Escape') {")
+  const nextShortcutIndex = source.indexOf('if (event.ctrlKey && event.shiftKey', escapeBlockStart)
+  assert.notEqual(escapeBlockStart, -1)
+  assert.notEqual(nextShortcutIndex, -1)
+  const escapeBlock = source.slice(escapeBlockStart, nextShortcutIndex)
+
+  // 1 & 2: INPUT and TEXTAREA targets are recognized as editable and excluded from Clear.
+  assert.equal(escapeBlock.includes("targetTagName === 'INPUT'"), true)
+  assert.equal(escapeBlock.includes("targetTagName === 'TEXTAREA'"), true)
+  // Also covers other genuinely editable targets (e.g. contenteditable) without overengineering.
+  assert.equal(escapeBlock.includes('event.target?.isContentEditable'), true)
+
+  // 3: the guard only returns - it never forces a blur, leaving native/editor Escape handling alone.
+  assert.equal(escapeBlock.includes('.blur()'), false)
+
+  const guardDeclarationIndex = escapeBlock.indexOf('const isEditableTarget =')
+  const guardBranchIndex = escapeBlock.indexOf('if (isEditableTarget) {')
+  const clearIndex = escapeBlock.indexOf('handleClear()')
+  assert.notEqual(guardDeclarationIndex, -1)
+  assert.notEqual(guardBranchIndex, -1)
+  assert.notEqual(clearIndex, -1)
+  assert.ok(guardBranchIndex < clearIndex, 'the editable-target guard must be checked before Clear can run')
+
+  // The guard branch is a bare early return - no preventDefault, no side effects - for editable targets.
+  const guardBranchEnd = escapeBlock.indexOf('}', guardBranchIndex)
+  const guardBranchBody = escapeBlock.slice(guardBranchIndex, guardBranchEnd)
+  assert.equal(guardBranchBody.includes('preventDefault'), false)
+  assert.equal(guardBranchBody.replace(/\s+/g, ' ').includes('if (isEditableTarget) { return'), true)
+
+  // event.preventDefault() must not execute before the editable-target guard is evaluated - it only
+  // runs afterward, on the non-editable path that leads into Clear (test below covers that path).
+  const preventDefaultBeforeClearIndex = escapeBlock.lastIndexOf('event.preventDefault()', clearIndex)
+  assert.notEqual(preventDefaultBeforeClearIndex, -1)
+  assert.ok(
+    guardDeclarationIndex < preventDefaultBeforeClearIndex,
+    'event.preventDefault() must not run before the editable-target guard is evaluated',
+  )
+})
+
+test('Escape key: a non-editable target still invokes Clear via preventDefault + handleClear', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const escapeBlockStart = source.indexOf("if (event.key === 'Escape') {")
+  const nextShortcutIndex = source.indexOf('if (event.ctrlKey && event.shiftKey', escapeBlockStart)
+  const escapeBlock = source.slice(escapeBlockStart, nextShortcutIndex)
+
+  const clearIndex = escapeBlock.indexOf('handleClear()')
+  const preventDefaultBeforeClearIndex = escapeBlock.lastIndexOf('event.preventDefault()', clearIndex)
+  assert.notEqual(clearIndex, -1)
+  assert.notEqual(preventDefaultBeforeClearIndex, -1)
+
+  // Nothing but the preventDefault() call itself sits between it and handleClear() - the
+  // non-editable path is unconditional once the editable-target guard has been passed.
+  const clearPath = escapeBlock
+    .slice(preventDefaultBeforeClearIndex, clearIndex + 'handleClear()'.length)
+    .replace(/\s+/g, ' ')
+    .trim()
+  assert.equal(clearPath, 'event.preventDefault() handleClear()')
+})
+
+test('Escape key: About dialog close behavior is unchanged and takes priority over the editable-target guard', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const escapeBlockStart = source.indexOf("if (event.key === 'Escape') {")
+  const nextShortcutIndex = source.indexOf('if (event.ctrlKey && event.shiftKey', escapeBlockStart)
+  const escapeBlock = source.slice(escapeBlockStart, nextShortcutIndex)
+
+  const aboutOpenIndex = escapeBlock.indexOf('if (aboutOpen) {')
+  const aboutBranchEnd = escapeBlock.indexOf('return', aboutOpenIndex)
+  assert.notEqual(aboutOpenIndex, -1)
+  assert.notEqual(aboutBranchEnd, -1)
+
+  const aboutBranchBody = escapeBlock.slice(aboutOpenIndex, aboutBranchEnd)
+  assert.equal(aboutBranchBody.includes('event.preventDefault()'), true)
+  assert.equal(aboutBranchBody.includes('setAboutOpen(false)'), true)
+  assert.equal(aboutBranchBody.includes('handleClear()'), false)
+
+  const guardDeclarationIndex = escapeBlock.indexOf('const isEditableTarget =')
+  assert.notEqual(guardDeclarationIndex, -1)
+  assert.ok(aboutBranchEnd < guardDeclarationIndex, 'About-open handling must be checked, and return, before the editable-target guard')
+})
+
+test('Workflow selector accessibility: toggle-button group with aria-pressed, no tablist role', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  assert.equal(source.includes('className="workflow-selector" role="group" aria-label="Workflow selector"'), true)
+  assert.equal(source.includes('role="tablist"'), false)
+  assert.equal(source.includes('aria-pressed={workflowMode === WORKFLOW_MODE.DEFENDER}'), true)
+  assert.equal(source.includes('aria-pressed={workflowMode === WORKFLOW_MODE.CROWDSTRIKE}'), true)
+})
+
