@@ -16,6 +16,7 @@ import {
   getCrowdStrikeTotalDetectedCount,
   normalizeCrowdStrikeSeverity,
 } from './crowdstrikeBlockingExport.js'
+import { EXPIRATION_MODE, formatCrowdStrikeExpiration } from './exportExpiration.js'
 
 function indicator(indicatorType, refangedValue, valid = true, originalValue = null) {
   return {
@@ -145,6 +146,7 @@ test('enabled domain rows use exact field mappings and selected severity/descrip
     severity: 'medium',
     description: 'IOC domain import',
     platforms: CROWDSTRIKE_BLOCKING_FIXED_PLATFORMS,
+    expiration: '',
     applied_globally: CROWDSTRIKE_BLOCKING_FIXED_APPLIED_GLOBALLY,
   })
 })
@@ -345,6 +347,114 @@ test('formula-injection sensitive description values are neutralized', () => {
 
 test('exports the exact supported blocking IOC type order contract', () => {
   assert.deepEqual(CROWDSTRIKE_BLOCKING_EXPORT_TYPE_ORDER, ['sha256', 'md5', 'ipv4'])
+})
+
+test('CrowdStrike schema changed from the previous 7-column shape to exactly the new 8-column shape with expiration added', () => {
+  const previousSchema = ['type', 'value', 'action', 'severity', 'description', 'platforms', 'applied_globally']
+  const newSchema = ['type', 'value', 'action', 'severity', 'description', 'platforms', 'expiration', 'applied_globally']
+
+  assert.deepEqual(CROWDSTRIKE_BLOCKING_CSV_COLUMNS, newSchema)
+  assert.notDeepEqual(CROWDSTRIKE_BLOCKING_CSV_COLUMNS, previousSchema)
+  assert.equal(CROWDSTRIKE_BLOCKING_CSV_COLUMNS.length, 8)
+
+  // expiration sits precisely between platforms and applied_globally.
+  const platformsIndex = CROWDSTRIKE_BLOCKING_CSV_COLUMNS.indexOf('platforms')
+  const expirationIndex = CROWDSTRIKE_BLOCKING_CSV_COLUMNS.indexOf('expiration')
+  const appliedGloballyIndex = CROWDSTRIKE_BLOCKING_CSV_COLUMNS.indexOf('applied_globally')
+  assert.equal(expirationIndex, platformsIndex + 1)
+  assert.equal(appliedGloballyIndex, expirationIndex + 1)
+
+  // Exactly one new column - no CrowdStrike-native columns were copied from the reference export.
+  assert.equal(CROWDSTRIKE_BLOCKING_CSV_COLUMNS.includes('expired'), false)
+  assert.equal(CROWDSTRIKE_BLOCKING_CSV_COLUMNS.includes('tags'), false)
+  assert.equal(CROWDSTRIKE_BLOCKING_CSV_COLUMNS.includes('host_groups'), false)
+})
+
+test('Never expires produces an empty expiration for every exported row', () => {
+  const rows = getCrowdStrikeBlockingRows([
+    indicator('FileSha256', 'a'.repeat(64)),
+    indicator('FileMd5', 'b'.repeat(32)),
+    indicator('IpAddress', '10.0.0.1'),
+  ], { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
+
+  assert.equal(rows.length, 3)
+  for (const row of rows) {
+    assert.equal(row.expiration, '')
+  }
+})
+
+test('Expires on date populates the exact required expiration format for every exported row', () => {
+  const expiration = formatCrowdStrikeExpiration({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2026-11-29' })
+  assert.equal(expiration, '29 Nov 26 23:59 UTC')
+
+  const rows = getCrowdStrikeBlockingRows([
+    indicator('FileSha256', 'a'.repeat(64)),
+    indicator('FileMd5', 'b'.repeat(32)),
+    indicator('IpAddress', '10.0.0.1'),
+  ], { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION, expiration })
+
+  assert.equal(rows.length, 3)
+  assert.deepEqual(rows.map((row) => row.expiration), [
+    '29 Nov 26 23:59 UTC',
+    '29 Nov 26 23:59 UTC',
+    '29 Nov 26 23:59 UTC',
+  ])
+})
+
+test('Other selected dates produce their matching exact expiration values', () => {
+  assert.equal(
+    formatCrowdStrikeExpiration({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2027-01-05' }),
+    '05 Jan 27 23:59 UTC',
+  )
+  assert.equal(
+    formatCrowdStrikeExpiration({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2028-05-29' }),
+    '29 May 28 23:59 UTC',
+  )
+  assert.equal(
+    formatCrowdStrikeExpiration({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2026-09-30' }),
+    '30 Sep 26 23:59 UTC',
+  )
+  assert.equal(
+    formatCrowdStrikeExpiration({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2030-11-29' }),
+    '29 Nov 30 23:59 UTC',
+  )
+})
+
+test('The underlying expiration value contains no quote characters before CSV serialization', () => {
+  const expiration = formatCrowdStrikeExpiration({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2026-11-29' })
+  assert.equal(expiration.includes('"'), false)
+  assert.equal(expiration.includes("'"), false)
+
+  const rows = getCrowdStrikeBlockingRows([
+    indicator('FileSha256', 'a'.repeat(64)),
+  ], { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION, expiration })
+
+  assert.equal(rows[0].expiration.includes('"'), false)
+})
+
+test('expiration does not require CSV quoting (no comma/newline/quote), and CSV serialization is unaffected', () => {
+  const expiration = formatCrowdStrikeExpiration({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2026-11-29' })
+  const result = buildCrowdStrikeBlockingCsv([
+    indicator('FileSha256', 'a'.repeat(64)),
+  ], { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION, expiration })
+
+  const [header, row] = result.csv.split('\n')
+  assert.equal(header, CROWDSTRIKE_BLOCKING_CSV_COLUMNS.join(','))
+  assert.equal(row.includes(',29 Nov 26 23:59 UTC,'), true)
+  assert.equal(row.includes('"29 Nov 26 23:59 UTC"'), false)
+})
+
+test('applied_globally, action, severity, description, and platforms remain unaffected by the expiration addition', () => {
+  const expiration = formatCrowdStrikeExpiration({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2026-11-29' })
+  const rows = getCrowdStrikeBlockingRows([
+    indicator('FileSha256', 'a'.repeat(64)),
+  ], { severity: 'medium', description: 'Custom text', expiration })
+
+  assert.equal(rows[0].applied_globally, CROWDSTRIKE_BLOCKING_FIXED_APPLIED_GLOBALLY)
+  assert.equal(rows[0].platforms, CROWDSTRIKE_BLOCKING_FIXED_PLATFORMS)
+  assert.equal(rows[0].action, 'prevent')
+  assert.equal(rows[0].severity, 'medium')
+  assert.equal(rows[0].description, 'Custom text')
 })
 
 test('CrowdStrike CSV export starts with one UTF-8 BOM and header follows immediately', () => {

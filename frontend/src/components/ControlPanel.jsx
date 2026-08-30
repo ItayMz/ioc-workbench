@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFENDER_CATEGORY_OPTIONS } from '../services/defenderCategories.js'
+import { EXPIRATION_MODE, EXPIRATION_MODE_OPTIONS, getMinimumExpirationDate } from '../services/exportExpiration.js'
 import { WORKFLOW_MODE } from '../services/workflowMode.js'
 import Icon from './Icon.jsx'
 import ThemedSelect from './ThemedSelect.jsx'
@@ -46,10 +47,19 @@ function ControlPanel({
   clearVersion,
   onRegisterOpenFilePicker,
   panelRef,
+  defenderExpirationMode,
+  defenderExpirationDate,
+  onDefenderExpirationModeChange,
+  onDefenderExpirationDateChange,
+  crowdStrikeExpirationMode,
+  crowdStrikeExpirationDate,
+  onCrowdStrikeExpirationModeChange,
+  onCrowdStrikeExpirationDateChange,
 }) {
   const uploadRef = useRef(null)
   const [isDragOver, setIsDragOver] = useState(false)
   const isProcessingInputs = processingInFlight || uploadingInFlight
+  const minExpirationDate = getMinimumExpirationDate()
 
   const openFilePicker = useCallback(() => {
     if (backendActionsDisabled) {
@@ -221,11 +231,13 @@ function ControlPanel({
 
         <div className="control-row control-row-column analysis-options-heading-row">
           <label className="field-label analysis-options-label">
-            {showDefenderControls ? 'Defender Export Settings' : 'Analysis Options'}
+            {showDefenderControls ? 'Defender Export Settings' : 'CrowdStrike Export Settings'}
           </label>
-          {showDefenderControls && (
-            <p className="muted">These settings are applied to the generated Microsoft Defender IOC CSV file.</p>
-          )}
+          <p className="muted">
+            {showDefenderControls
+              ? 'These settings are applied to the generated Microsoft Defender IOC CSV file.'
+              : 'These settings are applied to the generated CrowdStrike IOC CSV file.'}
+          </p>
         </div>
 
       {showDefenderControls && (
@@ -257,6 +269,31 @@ function ControlPanel({
         </div>
       )}
 
+      {showDefenderControls && (
+        <div className="control-row analysis-option-row">
+          <label className="field-label" htmlFor="defenderExpirationMode">Expiration</label>
+          <ThemedSelect
+            id="defenderExpirationMode"
+            label="Expiration"
+            value={defenderExpirationMode}
+            onValueChange={onDefenderExpirationModeChange}
+            disabled={isProcessingInputs}
+            options={EXPIRATION_MODE_OPTIONS}
+          />
+          {defenderExpirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
+            <input
+              type="date"
+              className="expiration-date-input"
+              value={defenderExpirationDate}
+              min={minExpirationDate}
+              onChange={(event) => onDefenderExpirationDateChange(event.target.value)}
+              disabled={isProcessingInputs}
+              aria-label="Defender expiration date"
+            />
+          )}
+        </div>
+      )}
+
       {!showDefenderControls && (
         <>
           <div className="control-row">
@@ -272,6 +309,29 @@ function ControlPanel({
                 { value: 'medium', label: 'medium' },
               ]}
             />
+          </div>
+
+          <div className="control-row analysis-option-row crowdstrike-expiration-row">
+            <label className="field-label" htmlFor="crowdstrikeExpirationMode">Expiration</label>
+            <ThemedSelect
+              id="crowdstrikeExpirationMode"
+              label="Expiration"
+              value={crowdStrikeExpirationMode}
+              onValueChange={onCrowdStrikeExpirationModeChange}
+              disabled={isProcessingInputs}
+              options={EXPIRATION_MODE_OPTIONS}
+            />
+            {crowdStrikeExpirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
+              <input
+                type="date"
+                className="expiration-date-input"
+                value={crowdStrikeExpirationDate}
+                min={minExpirationDate}
+                onChange={(event) => onCrowdStrikeExpirationDateChange(event.target.value)}
+                disabled={isProcessingInputs}
+                aria-label="CrowdStrike expiration date"
+              />
+            )}
           </div>
 
           <div className="control-row control-row-column crowdstrike-description-row">

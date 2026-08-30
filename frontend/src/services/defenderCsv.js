@@ -250,6 +250,7 @@ export function buildDefenderCsv({
   campaignName = null,
   campaign_name = null,
   defaultCategory = null,
+  expirationTime = '',
 } = {}) {
   const { lookup, detectedCampaignName } = buildMetadataLookup(iocMetadata)
   const manualCampaignName = String(campaignName || '').trim() || String(campaign_name || '').trim() || null
@@ -273,7 +274,7 @@ export function buildDefenderCsv({
     rows.push([
       toCsvValue(indicator.indicator_type),
       toCsvValue(indicator.refanged_value),
-      '',
+      toCsvValue(expirationTime),
       toCsvValue(indicator.action),
       toCsvValue(indicator.severity),
       toCsvValue(buildRowTitle(campaignForRow)),

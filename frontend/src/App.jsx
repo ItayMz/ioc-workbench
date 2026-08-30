@@ -67,6 +67,20 @@ import {
   buildAnalystPlaybook,
   shouldShowAnalystPlaybook,
 } from './services/playbookBuilder.js'
+import {
+  EXPIRATION_EXPORT_BLOCKED_MESSAGE,
+  EXPIRATION_MODE,
+  formatCrowdStrikeExpiration,
+  formatDefenderExpirationTime,
+  getExpirationBlockedTitle,
+  isExpirationConfigValid,
+} from './services/exportExpiration.js'
+import {
+  INACTIVITY_TIMEOUT_MS,
+  SESSION_ACTIVITY_EVENT_NAMES,
+  SESSION_IDLE_MESSAGE,
+  SESSION_IDLE_TITLE,
+} from './services/sessionIdle.js'
 import './styles/theme.css'
 import './styles/app.css'
 
@@ -145,7 +159,13 @@ function App() {
   const [isGlobalFileDragActive, setIsGlobalFileDragActive] = useState(false)
   const [isControlPanelVisible, setIsControlPanelVisible] = useState(true)
   const [blockingOverrides, setBlockingOverrides] = useState({})
+  const [defenderExpirationMode, setDefenderExpirationMode] = useState(EXPIRATION_MODE.NEVER)
+  const [defenderExpirationDate, setDefenderExpirationDate] = useState('')
+  const [crowdStrikeExpirationMode, setCrowdStrikeExpirationMode] = useState(EXPIRATION_MODE.NEVER)
+  const [crowdStrikeExpirationDate, setCrowdStrikeExpirationDate] = useState('')
+  const [isSessionIdle, setIsSessionIdle] = useState(false)
   const isMountedRef = useRef(true)
+  const idleTimerRef = useRef(null)
   const connectedHideTimerRef = useRef(null)
   const lookbackRefreshInFlightRef = useRef(false)
   const toastHideTimerRef = useRef(null)
@@ -167,6 +187,9 @@ function App() {
     lastSuccessfulParseResult,
   })
 
+  const isDefenderExpirationValid = isExpirationConfigValid({ mode: defenderExpirationMode, date: defenderExpirationDate })
+  const isCrowdStrikeExpirationValid = isExpirationConfigValid({ mode: crowdStrikeExpirationMode, date: crowdStrikeExpirationDate })
+
   const backendActionsDisabled = shouldDisableBackendActions(backendConnectionState, isProcessingInputs)
   const backendStatusContent = getBackendStatusContent(backendConnectionState)
   const showBackendStatusSpinner = shouldShowBackendSpinner(backendConnectionState)
@@ -183,9 +206,11 @@ function App() {
     includeDomains: includeDomainsInCrowdStrikeExport,
   })
   const qradarEligibleCount = getQradarEligibleCount(blockingEligibleIndicators)
-  const crowdStrikeExportDisabled = isDefenderExporting || crowdStrikeBlockingEligibleCount === 0
+  const crowdStrikeExportDisabled = isDefenderExporting || crowdStrikeBlockingEligibleCount === 0 || !isCrowdStrikeExpirationValid
   const qradarExportDisabled = isDefenderExporting || qradarEligibleCount === 0
-  const crowdStrikeExportTitle = !isDefenderExporting && crowdStrikeBlockingEligibleCount === 0 ? 'No blockable IOCs detected.' : undefined
+  const crowdStrikeExportTitle = !isDefenderExporting && crowdStrikeBlockingEligibleCount === 0
+    ? 'No blockable IOCs detected.'
+    : (!isDefenderExporting && crowdStrikeBlockingEligibleCount > 0 ? getExpirationBlockedTitle(isCrowdStrikeExpirationValid) : undefined)
   const qradarExportTitle = !isDefenderExporting && qradarEligibleCount === 0 ? 'No IPv4 indicators are available for QRadar export.' : undefined
   const validDetectedCount = getValidDetectedCount(parseResult)
   const queryCount = parseResult?.kqlQueries?.length || 0
@@ -513,6 +538,11 @@ function App() {
       return
     }
 
+    if (!isDefenderExpirationValid) {
+      setErrorMessage(EXPIRATION_EXPORT_BLOCKED_MESSAGE)
+      return
+    }
+
     setActiveLoadingAction('defender-export')
     setActiveLoadingMessage('Exporting CSV...')
     setErrorMessage('')
@@ -523,6 +553,7 @@ function App() {
         iocMetadata: payload.iocMetadata,
         campaignName: payload.campaignName,
         defaultCategory: payload.defaultCategory,
+        expirationTime: formatDefenderExpirationTime({ mode: defenderExpirationMode, date: defenderExpirationDate }),
       })
 
       const excludedCount = countExcludedByInfrastructureGuard(parseResult?.indicators, parseResult?.infrastructure, blockingOverrides)
@@ -542,6 +573,11 @@ function App() {
   }
 
   const handleCrowdStrikeExport = () => {
+    if (!isCrowdStrikeExpirationValid) {
+      setErrorMessage(EXPIRATION_EXPORT_BLOCKED_MESSAGE)
+      return
+    }
+
     const preFilterEligibleCount = getCrowdStrikeBlockingEligibleCount(parseResult?.indicators, {
       includeDomains: includeDomainsInCrowdStrikeExport,
     })
@@ -550,6 +586,7 @@ function App() {
       description: crowdStrikeDescription,
       includeDomains: includeDomainsInCrowdStrikeExport,
       campaignName: crowdStrikeCampaignName,
+      expiration: formatCrowdStrikeExpiration({ mode: crowdStrikeExpirationMode, date: crowdStrikeExpirationDate }),
     })
 
     if (!exported) {
@@ -611,6 +648,10 @@ function App() {
     setIsLookbackRefreshing(false)
     setCrowdStrikeSeverity(CROWDSTRIKE_DEFAULT_SEVERITY)
     setIncludeDomainsInCrowdStrikeExport(false)
+    setDefenderExpirationMode(EXPIRATION_MODE.NEVER)
+    setDefenderExpirationDate('')
+    setCrowdStrikeExpirationMode(EXPIRATION_MODE.NEVER)
+    setCrowdStrikeExpirationDate('')
     setWorkflowMode(WORKFLOW_MODE.DEFENDER)
     setDisplayedWorkflowMode(WORKFLOW_MODE.DEFENDER)
     setWorkflowTransitionPhase('in')
@@ -715,10 +756,12 @@ function App() {
     }
   }
 
-  const defenderExportDisabled = !isBackendConnected(backendConnectionState) || isDefenderExporting || !exportState.canExport
+  const defenderExportDisabled = !isBackendConnected(backendConnectionState) || isDefenderExporting || !exportState.canExport || !isDefenderExpirationValid
   const defenderExportTitle = isBackendConnected(backendConnectionState) && !isDefenderExporting && !exportState.canExport
     ? exportState.error
-    : undefined
+    : (isBackendConnected(backendConnectionState) && !isDefenderExporting && exportState.canExport
+      ? getExpirationBlockedTitle(isDefenderExpirationValid)
+      : undefined)
   const hasDefenderQuickExport = displayedWorkflowPresentation.isDefender && exportState.canExport && validDetectedCount > 0
   const hasCrowdStrikeQuickExport = displayedWorkflowPresentation.isCrowdStrike
     && (crowdStrikeBlockingEligibleCount > 0 || qradarEligibleCount > 0)
@@ -935,6 +978,42 @@ function App() {
     }
   }, [handleUpload, isGlobalFileDragActive])
 
+  useEffect(() => {
+    const clearIdleTimer = () => {
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current)
+        idleTimerRef.current = null
+      }
+    }
+
+    const scheduleIdleTimer = () => {
+      clearIdleTimer()
+      idleTimerRef.current = setTimeout(() => {
+        setIsSessionIdle(true)
+      }, INACTIVITY_TIMEOUT_MS)
+    }
+
+    // A single centralized activity handler for the whole app - never calls preventDefault or
+    // stopPropagation, never touches the backend, and only ever schedules a local timer.
+    const handleSessionActivity = () => {
+      setIsSessionIdle((current) => (current ? false : current))
+      scheduleIdleTimer()
+    }
+
+    scheduleIdleTimer()
+
+    SESSION_ACTIVITY_EVENT_NAMES.forEach((eventName) => {
+      window.addEventListener(eventName, handleSessionActivity, { passive: true })
+    })
+
+    return () => {
+      clearIdleTimer()
+      SESSION_ACTIVITY_EVENT_NAMES.forEach((eventName) => {
+        window.removeEventListener(eventName, handleSessionActivity)
+      })
+    }
+  }, [])
+
   return (
     <div className={`app-shell${shouldReserveFloatingExportSpace ? ' app-shell-with-floating-export' : ''}`}>
       <header className="top-header">
@@ -958,6 +1037,13 @@ function App() {
               Refresh page
             </button>
           )}
+        </section>
+      )}
+
+      {backendConnectionState === BACKEND_CONNECTION_STATES.CONNECTED && isSessionIdle && (
+        <section className="card session-idle-banner" role="status" aria-live="polite">
+          <p className="session-idle-banner-title">{SESSION_IDLE_TITLE}</p>
+          <p className="muted session-idle-banner-body">{SESSION_IDLE_MESSAGE}</p>
         </section>
       )}
 
@@ -1005,6 +1091,14 @@ function App() {
           openFilePickerRef.current = opener
         }}
         panelRef={controlPanelRef}
+        defenderExpirationMode={defenderExpirationMode}
+        defenderExpirationDate={defenderExpirationDate}
+        onDefenderExpirationModeChange={setDefenderExpirationMode}
+        onDefenderExpirationDateChange={setDefenderExpirationDate}
+        crowdStrikeExpirationMode={crowdStrikeExpirationMode}
+        crowdStrikeExpirationDate={crowdStrikeExpirationDate}
+        onCrowdStrikeExpirationModeChange={setCrowdStrikeExpirationMode}
+        onCrowdStrikeExpirationDateChange={setCrowdStrikeExpirationDate}
       />
 
       <ExportSuccessBanner
@@ -1054,39 +1148,41 @@ function App() {
       {!isProcessingInputs && (
         <div key={displayedWorkflowPresentation.mode} className={`workflow-content-transition workflow-content-transition-${workflowTransitionPhase}`}>
           {displayedWorkflowPresentation.isDefender ? (
-            <>
-              <section className="card defender-lookback-panel">
-                <div className="section-header">
-                  <h2>Sweep Queries</h2>
-                </div>
-                <div className="control-row analysis-option-row">
-                  <label className="field-label" htmlFor="lookbackSelect">Lookback</label>
-                  <ThemedSelect
-                    id="lookbackSelect"
-                    label="Lookback"
-                    value={lookbackDays}
-                    onValueChange={(nextValue) => handleLookbackChange(Number(nextValue))}
-                    disabled={isProcessingInputs || isLookbackRefreshing}
-                    options={[
-                      { value: 7, label: 'Last 7 days' },
-                      { value: 30, label: 'Last 30 days' },
-                      { value: 90, label: 'Last 90 days' },
-                      { value: 180, label: 'Last 180 days' },
-                      { value: 365, label: 'Last 365 days' },
-                    ]}
-                  />
-                </div>
-                <p className="muted defender-lookback-note">
-                  Determines how far back Microsoft Defender searches for activity related to
-                  the detected indicators. This setting affects the generated sweep queries only.
-                </p>
-              </section>
-              {hasVisibleKqlCards ? (
-                <KqlCards queries={parseResult.kqlQueries} />
-              ) : (
-                <p className="muted defender-sweep-queries-empty-state">Analyze IOCs to generate Defender sweep queries.</p>
-              )}
-            </>
+            parseResult && (
+              <>
+                <section className="card defender-lookback-panel">
+                  <div className="section-header">
+                    <h2>Sweep Queries</h2>
+                  </div>
+                  <div className="control-row analysis-option-row">
+                    <label className="field-label" htmlFor="lookbackSelect">Lookback</label>
+                    <ThemedSelect
+                      id="lookbackSelect"
+                      label="Lookback"
+                      value={lookbackDays}
+                      onValueChange={(nextValue) => handleLookbackChange(Number(nextValue))}
+                      disabled={isProcessingInputs || isLookbackRefreshing}
+                      options={[
+                        { value: 7, label: 'Last 7 days' },
+                        { value: 30, label: 'Last 30 days' },
+                        { value: 90, label: 'Last 90 days' },
+                        { value: 180, label: 'Last 180 days' },
+                        { value: 365, label: 'Last 365 days' },
+                      ]}
+                    />
+                  </div>
+                  <p className="muted defender-lookback-note">
+                    Determines how far back Microsoft Defender searches for activity related to
+                    the detected indicators. This setting affects the generated sweep queries only.
+                  </p>
+                </section>
+                {hasVisibleKqlCards ? (
+                  <KqlCards queries={parseResult.kqlQueries} />
+                ) : (
+                  <p className="muted defender-sweep-queries-empty-state">Analyze IOCs to generate Defender sweep queries.</p>
+                )}
+              </>
+            )
           ) : (
             parseResult && (
               <>

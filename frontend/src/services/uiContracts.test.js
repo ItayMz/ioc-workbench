@@ -25,6 +25,8 @@ const defenderCsvPath = resolve(process.cwd(), 'src/services/defenderCsv.js')
 const crowdstrikeBlockingExportPath = resolve(process.cwd(), 'src/services/crowdstrikeBlockingExport.js')
 const qradarExportPath = resolve(process.cwd(), 'src/services/qradarExport.js')
 const infrastructureGuardPath = resolve(process.cwd(), 'src/services/infrastructureGuard.js')
+const exportExpirationPath = resolve(process.cwd(), 'src/services/exportExpiration.js')
+const sessionIdlePath = resolve(process.cwd(), 'src/services/sessionIdle.js')
 
 test('Detected Indicators controls use chip filters and a unified copy action', () => {
   const componentSource = readFileSync(indicatorResultsPath, 'utf8')
@@ -668,8 +670,17 @@ test('disabled export actions explain why when the reason is meaningful', () => 
   const controlPanelSource = readFileSync(controlPanelPath, 'utf8')
   const floatingExportBarSource = readFileSync(floatingExportBarPath, 'utf8')
 
-  assert.equal(appSource.includes("const crowdStrikeExportTitle = !isDefenderExporting && crowdStrikeBlockingEligibleCount === 0 ? 'No blockable IOCs detected.' : undefined"), true)
+  assert.equal(appSource.includes('const crowdStrikeExportTitle = !isDefenderExporting && crowdStrikeBlockingEligibleCount === 0'), true)
+  assert.equal(appSource.includes("? 'No blockable IOCs detected.'"), true)
+  assert.equal(
+    appSource.includes(': (!isDefenderExporting && crowdStrikeBlockingEligibleCount > 0 ? getExpirationBlockedTitle(isCrowdStrikeExpirationValid) : undefined)'),
+    true,
+  )
   assert.equal(appSource.includes("const qradarExportTitle = !isDefenderExporting && qradarEligibleCount === 0 ? 'No IPv4 indicators are available for QRadar export.' : undefined"), true)
+  // QRadar's disabled/title logic stays completely untouched by expiration - it is not a
+  // CrowdStrike Export Settings field and must not be gated on expiration validity.
+  assert.equal(appSource.includes("const qradarExportDisabled = isDefenderExporting || qradarEligibleCount === 0"), true)
+  assert.equal(appSource.includes('qradarExpiration'), false)
   assert.equal(appSource.includes('exportTitle={defenderExportTitle}'), true)
   assert.equal(appSource.includes('crowdStrikeExportTitle={crowdStrikeExportTitle}'), true)
   assert.equal(appSource.includes('qradarExportTitle={qradarExportTitle}'), true)
@@ -750,24 +761,51 @@ test('Analysis Options section has a quiet top divider instead of a nested card'
   assert.equal(rule.includes('border-top: 1px solid var(--border-subtle);'), true)
 })
 
-test('Defender export settings section is renamed with export-scoped helper text, CrowdStrike heading is untouched', () => {
+test('Defender heading and helper text are unchanged', () => {
   const source = readFileSync(controlPanelPath, 'utf8')
 
-  assert.equal(source.includes("{showDefenderControls ? 'Defender Export Settings' : 'Analysis Options'}"), true)
-  assert.equal(
-    source.includes('These settings are applied to the generated Microsoft Defender IOC CSV file.'),
-    true,
-  )
+  assert.equal(source.includes("{showDefenderControls ? 'Defender Export Settings' : 'CrowdStrike Export Settings'}"), true)
+  assert.equal(source.includes('These settings are applied to the generated Microsoft Defender IOC CSV file.'), true)
+})
 
-  // The helper text only renders for the Defender workflow, and the heading itself stays a
-  // single shared element (one source of truth), not a duplicated Defender-only heading.
-  const helperTextIndex = source.indexOf('These settings are applied to the generated Microsoft Defender IOC CSV file.')
-  const helperGateIndex = source.lastIndexOf('{showDefenderControls && (', helperTextIndex)
-  assert.notEqual(helperGateIndex, -1)
+test('CrowdStrike section is renamed to CrowdStrike Export Settings with its own export-scoped helper text', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  // Exact heading text, and it is gone from the old generic "Analysis Options" label.
+  assert.equal(source.includes("'CrowdStrike Export Settings'"), true)
+  assert.equal(source.includes("'Analysis Options'"), false)
+
+  // Exact helper text, mirroring the Defender helper's exact wording pattern.
+  assert.equal(source.includes('These settings are applied to the generated CrowdStrike IOC CSV file.'), true)
+
+  // Both headings share one heading element (one source of truth), not a duplicated section,
+  // and both platforms' helper text render from the same unconditional shared paragraph
+  // (a ternary inside one <p className="muted">, not two separately-gated helper elements).
   assert.equal((source.match(/analysis-options-heading-row/g) || []).length, 1)
 
-  // No new CSS class was introduced for the helper text - it reuses the existing muted style.
-  assert.equal(source.includes('<p className="muted">These settings are applied'), true)
+  const headingRowIndex = source.indexOf('analysis-options-heading-row')
+  const helperParagraphIndex = source.indexOf('<p className="muted">', headingRowIndex)
+  const defenderHelperIndex = source.indexOf(
+    "'These settings are applied to the generated Microsoft Defender IOC CSV file.'",
+    helperParagraphIndex,
+  )
+  const crowdStrikeHelperIndex = source.indexOf(
+    "'These settings are applied to the generated CrowdStrike IOC CSV file.'",
+    defenderHelperIndex,
+  )
+  const helperParagraphCloseIndex = source.indexOf('</p>', crowdStrikeHelperIndex)
+
+  assert.notEqual(headingRowIndex, -1)
+  assert.notEqual(helperParagraphIndex, -1)
+  assert.ok(defenderHelperIndex > helperParagraphIndex, 'Defender helper text must be inside the shared helper paragraph')
+  assert.ok(crowdStrikeHelperIndex > defenderHelperIndex, 'CrowdStrike helper text must follow Defender helper text in the same ternary')
+  assert.ok(helperParagraphCloseIndex > crowdStrikeHelperIndex, 'both helper strings must close within the same <p> element')
+
+  // No second helper paragraph was introduced elsewhere for either platform.
+  assert.equal((source.match(/These settings are applied to the generated/g) || []).length, 2)
+
+  // QRadar does not get its own heading/helper text - it has no separate settings section.
+  assert.equal(source.includes('QRadar Export Settings'), false)
 })
 
 test('Campaign Name and Default Category remain in the Defender export settings section, unmoved', () => {
@@ -1091,28 +1129,70 @@ test('Lookback control renders once, inside a Sweep Queries section, directly ab
   assert.ok(kqlIndex < crowdStrikeBranchIndex, 'Lookback control and sweep queries must stay inside the Defender branch')
 })
 
-test('Sweep Queries area (and Lookback within it) is visible before the first analysis, not gated on parseResult', () => {
+test('Sweep Queries section (including Lookback) is entirely conditional on a successful parseResult, not merely on !isProcessingInputs', () => {
   const source = readFileSync(appPath, 'utf8')
 
-  const parseResultGateIndex = source.indexOf('{parseResult && !isProcessingInputs && (')
-  const sweepQueriesWrapperIndex = source.indexOf('{!isProcessingInputs && (')
+  const defenderTernaryIndex = source.indexOf('{displayedWorkflowPresentation.isDefender ? (')
+  assert.notEqual(defenderTernaryIndex, -1)
+
+  // Immediately after the Defender branch opens, the whole fragment is gated on parseResult -
+  // mirroring the same "parseResult && (" pattern already used for the CrowdStrike branch.
+  const afterTernaryOpen = source.slice(defenderTernaryIndex, defenderTernaryIndex + 200)
+  assert.equal(/isDefender \? \(\r?\n\s*parseResult && \(/.test(afterTernaryOpen), true)
+
   const lookbackIndex = source.indexOf('id="lookbackSelect"')
+  const sweepQueriesHeadingIndex = source.indexOf('<h2>Sweep Queries</h2>')
+  const crowdStrikeBranchIndex = source.indexOf(') : (', lookbackIndex)
 
-  assert.notEqual(parseResultGateIndex, -1)
-  assert.notEqual(sweepQueriesWrapperIndex, -1)
   assert.notEqual(lookbackIndex, -1)
+  assert.notEqual(sweepQueriesHeadingIndex, -1)
+  // Both the heading and the Lookback control sit strictly after the Defender ternary opens
+  // and strictly before the CrowdStrike branch - i.e. entirely inside the gated fragment.
+  assert.ok(defenderTernaryIndex < sweepQueriesHeadingIndex)
+  assert.ok(sweepQueriesHeadingIndex < lookbackIndex)
+  assert.ok(lookbackIndex < crowdStrikeBranchIndex)
 
-  // The Sweep Queries wrapper is its own top-level block gated only on !isProcessingInputs -
-  // not nested inside the parseResult-gated fragment - so it renders before any parse result exists.
-  assert.ok(parseResultGateIndex < sweepQueriesWrapperIndex, 'Sweep Queries wrapper must be a separate block after the parseResult-gated fragment starts')
-  assert.ok(lookbackIndex > sweepQueriesWrapperIndex, 'Lookback control must be inside the always-available Sweep Queries wrapper')
-
-  // The Lookback control itself must never appear inside the parseResult-gated fragment.
-  const parseResultGatedFragment = source.slice(parseResultGateIndex, sweepQueriesWrapperIndex)
-  assert.equal(parseResultGatedFragment.includes('lookbackSelect'), false)
+  // No separate, ungated "Sweep Queries wrapper" exists any more - there is exactly one
+  // Defender ternary branch, and it alone controls the whole section's visibility.
+  assert.equal((source.match(/<h2>Sweep Queries<\/h2>/g) || []).length, 1)
 })
 
-test('Sweep Queries shows a quiet empty state before analysis, not a large empty card', () => {
+test('Merely entering IOC text does not reveal Sweep Queries - only a successful parseResult does', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  // parseResult is only ever set from a successful parse/upload/remove-file response, never
+  // from the raw textarea value - so typing alone can never satisfy the new gate.
+  assert.equal(source.includes('setParseResult(nextResult)'), true)
+  assert.equal(source.includes('setRawText(event.target.value)') || source.includes('onRawTextChange={setRawText}'), true)
+  assert.equal(source.includes('setParseResult(rawText)'), false)
+})
+
+test('Sweep Queries becomes visible after a successful analysis and disappears again after Clear', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  // The same parseResult state that gates Sweep Queries is what Clear resets to null - so
+  // Clear causes the section to disappear through the existing reset path, not a new one.
+  const handleClearStart = source.indexOf('const handleClear = () => {')
+  const handleClearEnd = source.indexOf('const handleRemoveQueuedFile')
+  const handleClearBody = source.slice(handleClearStart, handleClearEnd)
+  assert.equal(handleClearBody.includes('setParseResult(null)'), true)
+
+  // No duplicate "has analyzed" flag was introduced - the Defender branch reuses parseResult.
+  assert.equal(source.includes('hasAnalyzed'), false)
+  assert.equal(source.includes('hasAnalyzedOnce'), false)
+})
+
+test('Sweep Queries stays hidden while the initial analysis is processing (existing !isProcessingInputs gate still applies)', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const outerGateIndex = source.indexOf('{!isProcessingInputs && (')
+  const defenderTernaryIndex = source.indexOf('{displayedWorkflowPresentation.isDefender ? (', outerGateIndex)
+  assert.notEqual(outerGateIndex, -1)
+  assert.notEqual(defenderTernaryIndex, -1)
+  assert.ok(outerGateIndex < defenderTernaryIndex, 'the Defender branch must still be nested inside the existing !isProcessingInputs wrapper')
+})
+
+test('Sweep Queries shows a quiet empty state after analysis when no queries were generated, not a large empty card', () => {
   const source = readFileSync(appPath, 'utf8')
   const cssSource = readFileSync(appStylesPath, 'utf8')
 
@@ -1198,6 +1278,28 @@ test('Lookback control is not introduced into the CrowdStrike workflow', () => {
   const crowdStrikeSection = source.slice(crowdStrikeBranchIndex, crowdStrikeSectionEnd)
 
   assert.equal(crowdStrikeSection.includes('lookbackSelect'), false)
+})
+
+test('CrowdStrike branch never renders the Defender Sweep Queries heading/section', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const crowdStrikeBranchIndex = source.indexOf(') : (', source.indexOf('id="lookbackSelect"'))
+  const crowdStrikeSectionEnd = source.indexOf('{showAnalystPlaybook', crowdStrikeBranchIndex)
+  const crowdStrikeSection = source.slice(crowdStrikeBranchIndex, crowdStrikeSectionEnd)
+
+  assert.equal(crowdStrikeSection.includes('Sweep Queries'), false)
+  assert.equal(crowdStrikeSection.includes('defender-lookback-panel'), false)
+  assert.equal(crowdStrikeSection.includes('CrowdStrikeResults'), true)
+})
+
+test('Lookback state, default value, and regeneration logic are unaffected by the visibility gate', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  // handleLookbackChange and its wiring are untouched - only the surrounding JSX gate changed.
+  assert.equal(source.includes('const handleLookbackChange = async (nextLookbackDays) => {'), true)
+  assert.equal(source.includes('onValueChange={(nextValue) => handleLookbackChange(Number(nextValue))}'), true)
+  assert.equal(source.includes("const [lookbackDays, setLookbackDays] = useState(DEFAULT_LOOKBACK_DAYS)"), true)
+  assert.equal(source.includes('disabled={isProcessingInputs || isLookbackRefreshing}'), true)
 })
 
 test('Escape key: editable targets (input, textarea, contenteditable) are excluded from the global Clear shortcut', () => {
@@ -1292,5 +1394,399 @@ test('Workflow selector accessibility: toggle-button group with aria-pressed, no
   assert.equal(source.includes('role="tablist"'), false)
   assert.equal(source.includes('aria-pressed={workflowMode === WORKFLOW_MODE.DEFENDER}'), true)
   assert.equal(source.includes('aria-pressed={workflowMode === WORKFLOW_MODE.CROWDSTRIKE}'), true)
+})
+
+// ==================================================
+// Expiration UI wiring
+// ==================================================
+
+test('Expiration control appears inside Defender Export Settings, gated the same way as Campaign Name/Default Category', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  const defaultCategoryIndex = source.indexOf('htmlFor="defaultCategorySelect"')
+  const defenderExpirationLabelIndex = source.indexOf('htmlFor="defenderExpirationMode"')
+  const defenderExpirationGateIndex = source.lastIndexOf('{showDefenderControls && (', defenderExpirationLabelIndex)
+  // The button-row's CrowdStrike/QRadar export buttons also use "{!showDefenderControls && (" -
+  // search for the CrowdStrike Export Settings branch specifically, after the shared heading.
+  const headingRowIndex = source.indexOf('analysis-options-heading-row')
+  const crowdStrikeBranchIndex = source.indexOf('{!showDefenderControls && (', headingRowIndex)
+
+  assert.notEqual(defaultCategoryIndex, -1)
+  assert.notEqual(defenderExpirationLabelIndex, -1)
+  assert.notEqual(defenderExpirationGateIndex, -1)
+  assert.ok(defaultCategoryIndex < defenderExpirationLabelIndex, 'Expiration must render after Default Category')
+  assert.ok(defenderExpirationLabelIndex < crowdStrikeBranchIndex, 'Defender Expiration must stay inside the Defender-only branch')
+  assert.equal(source.includes('<label className="field-label" htmlFor="defenderExpirationMode">Expiration</label>'), true)
+})
+
+test('Expiration control appears inside CrowdStrike Export Settings, alongside Severity/Description', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  const crowdStrikeBranchIndex = source.indexOf('{!showDefenderControls && (')
+  const descriptionIndex = source.indexOf('htmlFor="crowdstrikeDescription"')
+  const crowdStrikeExpirationLabelIndex = source.indexOf('htmlFor="crowdstrikeExpirationMode"')
+  const domainToggleIndex = source.indexOf('htmlFor="crowdstrikeDomainExportToggle"')
+
+  assert.notEqual(crowdStrikeBranchIndex, -1)
+  assert.notEqual(crowdStrikeExpirationLabelIndex, -1)
+  assert.ok(crowdStrikeBranchIndex < crowdStrikeExpirationLabelIndex, 'Expiration must be inside the CrowdStrike-only branch')
+  assert.ok(crowdStrikeExpirationLabelIndex < descriptionIndex, 'Expiration must render before Description (new order)')
+  assert.ok(descriptionIndex < domainToggleIndex, 'Description must render before the domain-export toggle')
+  assert.equal(source.includes('<label className="field-label" htmlFor="crowdstrikeExpirationMode">Expiration</label>'), true)
+})
+
+test('CrowdStrike control order is exactly Severity -> Expiration -> Description', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  const severityIndex = source.indexOf('htmlFor="crowdstrikeSeverity"')
+  const expirationIndex = source.indexOf('htmlFor="crowdstrikeExpirationMode"')
+  const descriptionIndex = source.indexOf('htmlFor="crowdstrikeDescription"')
+
+  assert.notEqual(severityIndex, -1)
+  assert.notEqual(expirationIndex, -1)
+  assert.notEqual(descriptionIndex, -1)
+  assert.ok(severityIndex < expirationIndex, 'Severity must render before Expiration')
+  assert.ok(expirationIndex < descriptionIndex, 'Expiration must render before Description')
+})
+
+test('Defender control order is unchanged: Campaign Name -> Default Category -> Expiration', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  const campaignIndex = source.indexOf('htmlFor="campaignNameInput"')
+  const categoryIndex = source.indexOf('htmlFor="defaultCategorySelect"')
+  const expirationIndex = source.indexOf('htmlFor="defenderExpirationMode"')
+
+  assert.notEqual(campaignIndex, -1)
+  assert.notEqual(categoryIndex, -1)
+  assert.notEqual(expirationIndex, -1)
+  assert.ok(campaignIndex < categoryIndex, 'Campaign Name must render before Default Category')
+  assert.ok(categoryIndex < expirationIndex, 'Default Category must render before Expiration')
+})
+
+test('CrowdStrike Description state, default value, and change handler are unaffected by the reorder', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  assert.equal(source.includes('value={crowdStrikeDescription}'), true)
+  assert.equal(source.includes('onChange={(event) => onCrowdStrikeDescriptionChange(event.target.value)}'), true)
+  assert.equal(source.includes('placeholder="Optional description applied to every exported row"'), true)
+  assert.equal(source.includes('id="crowdstrikeDescription"'), true)
+  assert.equal(source.includes('className="ioc-textarea crowdstrike-description"'), true)
+})
+
+test('CrowdStrike Description width is reduced via a scoped max-width, not a shared/global rule', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  const ruleStart = cssSource.indexOf('.crowdstrike-description {')
+  assert.notEqual(ruleStart, -1)
+  const ruleEnd = cssSource.indexOf('}', ruleStart)
+  const rule = cssSource.slice(ruleStart, ruleEnd)
+
+  assert.equal(rule.includes('max-width:'), true)
+  assert.equal(/max-width:\s*480px/.test(rule), true)
+
+  // The rule is scoped to exactly one class selector - no comma-separated selector list that
+  // would also narrow other textareas (e.g. the main IOC intake textarea).
+  const selectorLine = cssSource.slice(cssSource.lastIndexOf('\n', ruleStart) , ruleStart)
+  assert.equal(selectorLine.includes(','), false)
+})
+
+test('Unrelated textareas (IOC intake, CrowdStrike description base class) keep their existing width behavior', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  // .ioc-textarea (the shared base class, used by the main intake textarea) still has no
+  // max-width constraint of its own - only the more specific .crowdstrike-description does.
+  const iocTextareaRuleStart = cssSource.indexOf('.ioc-textarea {')
+  const iocTextareaRuleEnd = cssSource.indexOf('}', iocTextareaRuleStart)
+  const iocTextareaRule = cssSource.slice(iocTextareaRuleStart, iocTextareaRuleEnd)
+  assert.equal(iocTextareaRule.includes('max-width'), false)
+  assert.equal(iocTextareaRule.includes('width: 100%'), true)
+})
+
+test('Expiration does not appear inside Defender Sweep Queries', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const sweepQueriesHeadingIndex = source.indexOf('<h2>Sweep Queries</h2>')
+  const kqlCardsIndex = source.indexOf('<KqlCards queries={parseResult.kqlQueries} />')
+  assert.notEqual(sweepQueriesHeadingIndex, -1)
+  assert.notEqual(kqlCardsIndex, -1)
+
+  const sweepQueriesSection = source.slice(sweepQueriesHeadingIndex, kqlCardsIndex)
+  assert.equal(/expiration/i.test(sweepQueriesSection), false)
+})
+
+test('Expiration does not appear as a QRadar setting - QRadar export/schema are untouched', () => {
+  const qradarSource = readFileSync(qradarExportPath, 'utf8')
+  const appSource = readFileSync(appPath, 'utf8')
+
+  assert.equal(/expiration/i.test(qradarSource), false)
+
+  // exportQradarCsv is never called with an expiration argument.
+  const qradarCallIndex = appSource.indexOf('exportQradarCsv(blockingEligibleIndicators,')
+  const qradarCallEnd = appSource.indexOf(')', qradarCallIndex)
+  assert.notEqual(qradarCallIndex, -1)
+  assert.equal(appSource.slice(qradarCallIndex, qradarCallEnd).includes('expiration'), false)
+
+  // QRadar's disabled/title computation is not gated on either expiration validity flag.
+  assert.equal(appSource.includes('const qradarExportDisabled = isDefenderExporting || qradarEligibleCount === 0'), true)
+})
+
+test('Defender and CrowdStrike expiration mode both default to Never expires, as two independent state slots', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes("const [defenderExpirationMode, setDefenderExpirationMode] = useState(EXPIRATION_MODE.NEVER)"), true)
+  assert.equal(source.includes("const [crowdStrikeExpirationMode, setCrowdStrikeExpirationMode] = useState(EXPIRATION_MODE.NEVER)"), true)
+  assert.equal(source.includes("const [defenderExpirationDate, setDefenderExpirationDate] = useState('')"), true)
+  assert.equal(source.includes("const [crowdStrikeExpirationDate, setCrowdStrikeExpirationDate] = useState('')"), true)
+})
+
+test('Switching workflows does not reset or couple Defender/CrowdStrike expiration state', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  // The only place expiration state is reset is handleClear (a full session reset) - not the
+  // workflow-mode setter, and not the workflow-transition effect that runs on mode changes.
+  const workflowModeChangeIndex = source.indexOf('onWorkflowModeChange={setWorkflowMode}')
+  assert.notEqual(workflowModeChangeIndex, -1)
+  // setWorkflowMode is passed directly as the handler - no wrapper function touches expiration.
+  assert.equal(source.includes('const handleWorkflowModeChange'), false)
+
+  const transitionEffectStart = source.indexOf('if (workflowMode === displayedWorkflowMode) {')
+  const transitionEffectEnd = source.indexOf('}, [workflowMode, displayedWorkflowMode])')
+  assert.notEqual(transitionEffectStart, -1)
+  assert.notEqual(transitionEffectEnd, -1)
+  const transitionEffectBody = source.slice(transitionEffectStart, transitionEffectEnd)
+  assert.equal(/expiration/i.test(transitionEffectBody), false)
+})
+
+test('Expires on date renders a native <input type="date"> gated by EXPIRATION_MODE.EXPIRES_ON_DATE for both platforms', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  assert.equal((source.match(/type="date"/g) || []).length, 2)
+  assert.equal(source.includes('{defenderExpirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && ('), true)
+  assert.equal(source.includes('{crowdStrikeExpirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && ('), true)
+  // No third-party date-picker dependency was introduced.
+  assert.equal(source.includes('react-datepicker'), false)
+  assert.equal(source.includes('flatpickr'), false)
+})
+
+test('Never expires renders no date input and requires no date value', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  // Both date inputs are exclusively inside their EXPIRES_ON_DATE-gated block - structurally,
+  // when mode is NEVER neither <input type="date"> can render.
+  const defenderGateIndex = source.indexOf('{defenderExpirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (')
+  const defenderDateInputIndex = source.indexOf('type="date"', defenderGateIndex)
+  const defenderGateCloseIndex = source.indexOf(')}', defenderDateInputIndex)
+  assert.ok(defenderDateInputIndex > defenderGateIndex && defenderDateInputIndex < defenderGateCloseIndex)
+})
+
+test('Minimum selectable expiration date is tomorrow, sourced from getMinimumExpirationDate()', () => {
+  const controlPanelSource = readFileSync(controlPanelPath, 'utf8')
+  const expirationSource = readFileSync(exportExpirationPath, 'utf8')
+
+  assert.equal(controlPanelSource.includes('const minExpirationDate = getMinimumExpirationDate()'), true)
+  assert.equal(controlPanelSource.includes('min={minExpirationDate}'), true)
+  assert.equal((controlPanelSource.match(/min=\{minExpirationDate\}/g) || []).length, 2)
+
+  const minDateFunctionStart = expirationSource.indexOf('export function getMinimumExpirationDate')
+  const minDateFunctionEnd = expirationSource.indexOf('}', minDateFunctionStart)
+  const minDateFunctionBody = expirationSource.slice(minDateFunctionStart, minDateFunctionEnd)
+  assert.equal(minDateFunctionBody.includes('getDate() + 1'), true)
+})
+
+test('An invalid/missing expiration date blocks the relevant export via existing disabled/title conventions', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes('const isDefenderExpirationValid = isExpirationConfigValid({ mode: defenderExpirationMode, date: defenderExpirationDate })'), true)
+  assert.equal(source.includes('const isCrowdStrikeExpirationValid = isExpirationConfigValid({ mode: crowdStrikeExpirationMode, date: crowdStrikeExpirationDate })'), true)
+  assert.equal(source.includes('|| !isDefenderExpirationValid'), true)
+  assert.equal(source.includes('|| !isCrowdStrikeExpirationValid'), true)
+
+  // Defense in depth: the export handlers also refuse to run, not just the disabled attribute.
+  assert.equal(source.includes('if (!isDefenderExpirationValid) {'), true)
+  assert.equal(source.includes('if (!isCrowdStrikeExpirationValid) {'), true)
+  assert.equal((source.match(/setErrorMessage\(EXPIRATION_EXPORT_BLOCKED_MESSAGE\)/g) || []).length, 2)
+
+  // Never silently falls back to Never expires, and never auto-picks a date.
+  assert.equal(source.includes('setDefenderExpirationMode(EXPIRATION_MODE.NEVER)') === source.includes('handleClear'), true)
+  const exportHandlersSection = source.slice(source.indexOf('const handleDefenderExport'), source.indexOf('const handleClear'))
+  assert.equal(exportHandlersSection.includes('setDefenderExpirationMode'), false)
+  assert.equal(exportHandlersSection.includes('setCrowdStrikeExpirationMode'), false)
+})
+
+test('Changing expiration does not require re-analysis - it is absent from the parse/analysis payload', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const payloadBuilderStart = source.indexOf('const buildCombinedPayload = useCallback')
+  const payloadBuilderEnd = source.indexOf('}, [lookbackDays, campaignName, defaultCategory])')
+  assert.notEqual(payloadBuilderStart, -1)
+  assert.notEqual(payloadBuilderEnd, -1)
+
+  const payloadBuilderBody = source.slice(payloadBuilderStart, payloadBuilderEnd)
+  assert.equal(/expiration/i.test(payloadBuilderBody), false)
+
+  // The Analyze IOCs handler never reads expiration state either.
+  const handleProcessStart = source.indexOf('const handleProcess = useCallback')
+  const handleProcessEnd = source.indexOf('[backendConnectionState, buildCombinedPayload, onBackendStateChange, queuedFiles, rawText, sessionManualRawText]')
+  const handleProcessBody = source.slice(handleProcessStart, handleProcessEnd)
+  assert.equal(/expiration/i.test(handleProcessBody), false)
+})
+
+// ==================================================
+// Inactivity / Session idle
+// ==================================================
+
+test('Inactivity timeout is exactly 15 minutes and App.jsx uses the shared constant (not a local literal)', () => {
+  const sessionIdleSource = readFileSync(sessionIdlePath, 'utf8')
+  const appSource = readFileSync(appPath, 'utf8')
+
+  assert.equal(sessionIdleSource.includes('export const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000'), true)
+  assert.equal(appSource.includes('}, INACTIVITY_TIMEOUT_MS)'), true)
+  assert.equal(appSource.includes('900000'), false)
+})
+
+test('Session idle defaults to false and is not shown during normal activity', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes("const [isSessionIdle, setIsSessionIdle] = useState(false)"), true)
+})
+
+test('Session idle UI renders exactly the required title and supporting copy, sourced from shared constants', () => {
+  const appSource = readFileSync(appPath, 'utf8')
+  const sessionIdleSource = readFileSync(sessionIdlePath, 'utf8')
+
+  assert.equal(sessionIdleSource.includes("export const SESSION_IDLE_TITLE = 'Session idle'"), true)
+  assert.equal(
+    sessionIdleSource.includes(
+      "export const SESSION_IDLE_MESSAGE = 'No activity for 15 minutes. The backend may need to reconnect on your next action.'",
+    ),
+    true,
+  )
+  assert.equal(appSource.includes('<p className="session-idle-banner-title">{SESSION_IDLE_TITLE}</p>'), true)
+  assert.equal(appSource.includes('<p className="muted session-idle-banner-body">{SESSION_IDLE_MESSAGE}</p>'), true)
+})
+
+test('Session idle copy never claims the backend is disconnected/offline/unavailable', () => {
+  const sessionIdleSource = readFileSync(sessionIdlePath, 'utf8')
+  const loweredSource = sessionIdleSource.toLowerCase()
+
+  assert.equal(loweredSource.includes('disconnected'), false)
+  assert.equal(loweredSource.includes('offline'), false)
+  assert.equal(loweredSource.includes('unavailable'), false)
+  assert.equal(loweredSource.includes('connection lost'), false)
+})
+
+test('Meaningful activity clears Session idle and reschedules the inactivity timer in one centralized handler', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const handlerStart = source.indexOf('const handleSessionActivity = () => {')
+  const handlerEnd = source.indexOf('}', source.indexOf('scheduleIdleTimer()', handlerStart)) + 1
+  assert.notEqual(handlerStart, -1)
+  const handlerBody = source.slice(handlerStart, handlerEnd)
+
+  assert.equal(handlerBody.includes('setIsSessionIdle((current) => (current ? false : current))'), true)
+  assert.equal(handlerBody.includes('scheduleIdleTimer()'), true)
+
+  // Registered once via a small, centralized, imported event-name list - not scattered per component.
+  assert.equal(source.includes('SESSION_ACTIVITY_EVENT_NAMES.forEach((eventName) => {'), true)
+  assert.equal((source.match(/window\.addEventListener\(eventName, handleSessionActivity/g) || []).length, 1)
+})
+
+test('Reaching the inactivity threshold makes zero backend calls - no health check, fetch, or polling', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const effectStart = source.indexOf('useEffect(() => {\r\n    const clearIdleTimer = () => {')
+  const fallbackEffectStart = effectStart === -1 ? source.indexOf('const clearIdleTimer = () => {') : effectStart
+  const effectEnd = source.indexOf('}, [])', fallbackEffectStart) + '}, [])'.length
+  assert.notEqual(fallbackEffectStart, -1)
+  const effectBody = source.slice(fallbackEffectStart, effectEnd)
+
+  assert.equal(effectBody.includes('checkBackendHealth'), false)
+  assert.equal(effectBody.includes('fetch('), false)
+  assert.equal(effectBody.includes('runHealthCheck'), false)
+  assert.equal(effectBody.includes('parseIocsWithMetadata'), false)
+  assert.equal(effectBody.includes('setInterval'), false)
+
+  // No setInterval-based polling exists anywhere in the whole file (session-wide guarantee).
+  assert.equal(source.includes('setInterval('), false)
+})
+
+test('Actual backend connectivity failure takes precedence - Session idle never renders unless backend is CONNECTED', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const idleBannerIndex = source.indexOf('className="card session-idle-banner"')
+  const idleConditionIndex = source.lastIndexOf('{backendConnectionState === BACKEND_CONNECTION_STATES.CONNECTED && isSessionIdle && (', idleBannerIndex)
+
+  assert.notEqual(idleBannerIndex, -1)
+  assert.notEqual(idleConditionIndex, -1)
+  assert.ok(idleConditionIndex < idleBannerIndex)
+
+  // The idle banner and the backend-status banner are two separate elements - never collapsed
+  // into one combined status block.
+  const backendStatusIndex = source.indexOf('className={`card backend-status backend-status-${backendStatusContent.tone}`}')
+  assert.notEqual(backendStatusIndex, -1)
+  assert.ok(backendStatusIndex < idleConditionIndex, 'backend-status banner and session-idle banner must be two distinct sections')
+})
+
+test('Existing Refresh page recovery and backend-status behavior are unaffected by the inactivity feature', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes('const showBackendRefreshAction = shouldShowBackendRefreshAction(backendConnectionState)'), true)
+  assert.equal(source.includes('onClick={() => window.location.reload()}'), true)
+  assert.equal((source.match(/window\.location\.reload\(\)/g) || []).length, 1)
+})
+
+test('Idle timer and activity listeners are symmetrically cleaned up on unmount', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const effectStart = source.indexOf('const clearIdleTimer = () => {')
+  const effectEnd = source.indexOf('}, [])', effectStart) + '}, [])'.length
+  const effectBody = source.slice(effectStart, effectEnd)
+
+  const addListenerCalls = (effectBody.match(/window\.addEventListener\(eventName, handleSessionActivity/g) || []).length
+  const removeListenerCalls = (effectBody.match(/window\.removeEventListener\(eventName, handleSessionActivity\)/g) || []).length
+  assert.equal(addListenerCalls, 1)
+  assert.equal(removeListenerCalls, 1)
+
+  // The cleanup function clears the pending timer as well as removing listeners.
+  const cleanupStart = effectBody.indexOf('return () => {')
+  const cleanupBody = effectBody.slice(cleanupStart)
+  assert.equal(cleanupBody.includes('clearIdleTimer()'), true)
+})
+
+test('Activity tracking never calls preventDefault/stopPropagation and listens passively', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const handlerStart = source.indexOf('const handleSessionActivity = () => {')
+  const handlerEnd = source.indexOf('}', source.indexOf('scheduleIdleTimer()', handlerStart)) + 1
+  const handlerBody = source.slice(handlerStart, handlerEnd)
+
+  assert.equal(handlerBody.includes('preventDefault'), false)
+  assert.equal(handlerBody.includes('stopPropagation'), false)
+  assert.equal(source.includes("{ passive: true })"), true)
+})
+
+test('Activity tracking is a separate effect from the global Escape handler and does not alter Escape safety', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const escapeEffectStart = source.indexOf("if (event.key === 'Escape') {")
+  const escapeEffectEnd = source.indexOf('if (event.ctrlKey && event.shiftKey', escapeEffectStart)
+  const escapeBlock = source.slice(escapeEffectStart, escapeEffectEnd)
+
+  // The Escape block is untouched: editable-target guard still short-circuits before Clear,
+  // still never blurs, and still never calls preventDefault ahead of the guard.
+  assert.equal(escapeBlock.includes("targetTagName === 'INPUT'"), true)
+  assert.equal(escapeBlock.includes("targetTagName === 'TEXTAREA'"), true)
+  assert.equal(escapeBlock.includes('event.target?.isContentEditable'), true)
+  assert.equal(escapeBlock.includes('.blur()'), false)
+  assert.equal(escapeBlock.includes('handleSessionActivity'), false)
+  assert.equal(escapeBlock.includes('SESSION_ACTIVITY_EVENT_NAMES'), false)
+
+  // The inactivity effect is registered as its own, separate useEffect (mount-once deps).
+  const inactivityEffectIndex = source.indexOf('const clearIdleTimer = () => {')
+  const escapeUseEffectIndex = source.lastIndexOf('useEffect(() => {', escapeEffectStart)
+  const inactivityUseEffectIndex = source.lastIndexOf('useEffect(() => {', inactivityEffectIndex)
+  assert.notEqual(escapeUseEffectIndex, -1)
+  assert.notEqual(inactivityUseEffectIndex, -1)
+  assert.notEqual(escapeUseEffectIndex, inactivityUseEffectIndex)
 })
 

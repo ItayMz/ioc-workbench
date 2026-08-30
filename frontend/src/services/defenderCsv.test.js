@@ -8,6 +8,7 @@ import {
   DEFENDER_CSV_FILENAME,
   downloadDefenderCsv,
 } from './defenderCsv.js'
+import { EXPIRATION_MODE, formatDefenderExpirationTime } from './exportExpiration.js'
 
 const fixtures = JSON.parse(
   readFileSync(new URL('../../test-fixtures/defender-csv/golden-fixtures.json', import.meta.url), 'utf8'),
@@ -263,6 +264,114 @@ test('CSV escaping preserves commas quotes newlines and Unicode/Hebrew', () => {
   assert.equal(rows[1][1], 'https://example.com/path?query=a,b&quote="x"')
   assert.equal(rows[2][1], 'שלום.example')
   assert.equal(rows[3][1], 'line1\nline2')
+})
+
+test('Defender schema remains exactly the same 12 columns - ExpirationTime already existed and is not duplicated', () => {
+  const fixture = fixtures.cases[0]
+  const rows = parseCsvRows(stripBom(buildDefenderCsv(getFixtureInput(fixture))))
+  const header = rows[0]
+
+  assert.equal(header.length, 12)
+  assert.deepEqual(header, [
+    'IndicatorType',
+    'IndicatorValue',
+    'ExpirationTime',
+    'Action',
+    'Severity',
+    'Title',
+    'Description',
+    'RecommendedActions',
+    'RbacGroups',
+    'Category',
+    'MitreTechniques',
+    'GenerateAlert',
+  ])
+  assert.equal(header.filter((column) => column === 'ExpirationTime').length, 1)
+})
+
+test('Never expires (no expirationTime passed) produces an empty ExpirationTime for every row', () => {
+  const fixture = fixtures.cases[0]
+  const rows = parseCsvRows(stripBom(buildDefenderCsv(getFixtureInput(fixture)))).slice(1)
+
+  assert.ok(rows.length > 0)
+  for (const row of rows) {
+    assert.equal(row[2], '')
+  }
+})
+
+test('Expires on date populates ExpirationTime with the exact required end-of-day format for every exported row', () => {
+  const fixture = fixtures.cases[0]
+  const expirationTime = formatDefenderExpirationTime({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2028-05-29' })
+  assert.equal(expirationTime, '2028-05-29T23:59:59.0000000')
+
+  const rows = parseCsvRows(stripBom(buildDefenderCsv({ ...getFixtureInput(fixture), expirationTime }))).slice(1)
+
+  assert.ok(rows.length > 1)
+  for (const row of rows) {
+    assert.equal(row[2], '2028-05-29T23:59:59.0000000')
+  }
+})
+
+test('A second selected date produces the matching exact ExpirationTime value', () => {
+  const fixture = fixtures.cases[0]
+  const expirationTime = formatDefenderExpirationTime({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2027-01-05' })
+  assert.equal(expirationTime, '2027-01-05T23:59:59.0000000')
+
+  const rows = parseCsvRows(stripBom(buildDefenderCsv({ ...getFixtureInput(fixture), expirationTime }))).slice(1)
+  assert.deepEqual(rows.map((row) => row[2]), rows.map(() => '2027-01-05T23:59:59.0000000'))
+})
+
+test('Required refinement examples: 2026-09-30 and 2030-11-29 produce the exact end-of-day ExpirationTime', () => {
+  const fixture = fixtures.cases[0]
+
+  const septemberExpirationTime = formatDefenderExpirationTime({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2026-09-30' })
+  assert.equal(septemberExpirationTime, '2026-09-30T23:59:59.0000000')
+  const septemberRows = parseCsvRows(stripBom(buildDefenderCsv({ ...getFixtureInput(fixture), expirationTime: septemberExpirationTime }))).slice(1)
+  for (const row of septemberRows) {
+    assert.equal(row[2], '2026-09-30T23:59:59.0000000')
+  }
+
+  const novemberExpirationTime = formatDefenderExpirationTime({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2030-11-29' })
+  assert.equal(novemberExpirationTime, '2030-11-29T23:59:59.0000000')
+  const novemberRows = parseCsvRows(stripBom(buildDefenderCsv({ ...getFixtureInput(fixture), expirationTime: novemberExpirationTime }))).slice(1)
+  for (const row of novemberRows) {
+    assert.equal(row[2], '2030-11-29T23:59:59.0000000')
+  }
+})
+
+test('ExpirationTime never contains a literal Never/Never expires/null/undefined placeholder', () => {
+  const fixture = fixtures.cases[0]
+
+  const neverExpiresCsv = buildDefenderCsv({ ...getFixtureInput(fixture), expirationTime: '' })
+  const noExpirationArgCsv = buildDefenderCsv(getFixtureInput(fixture))
+
+  for (const csv of [neverExpiresCsv, noExpirationArgCsv]) {
+    const rows = parseCsvRows(stripBom(csv)).slice(1)
+    for (const row of rows) {
+      assert.equal(row[2], '')
+      assert.notEqual(row[2], 'Never')
+      assert.notEqual(row[2], 'Never expires')
+      assert.notEqual(row[2], 'null')
+      assert.notEqual(row[2], 'undefined')
+    }
+  }
+})
+
+test('Populating ExpirationTime does not change any other column or row count (existing export behavior unchanged)', () => {
+  const fixture = fixtures.cases[0]
+  const withoutExpiration = parseCsvRows(stripBom(buildDefenderCsv(getFixtureInput(fixture))))
+  const expirationTime = formatDefenderExpirationTime({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date: '2026-11-29' })
+  const withExpiration = parseCsvRows(stripBom(buildDefenderCsv({ ...getFixtureInput(fixture), expirationTime })))
+
+  assert.equal(withExpiration.length, withoutExpiration.length)
+  for (let index = 0; index < withoutExpiration.length; index += 1) {
+    for (let column = 0; column < withoutExpiration[index].length; column += 1) {
+      if (column === 2) {
+        continue
+      }
+      assert.equal(withExpiration[index][column], withoutExpiration[index][column])
+    }
+  }
 })
 
 test('downloadDefenderCsv uses the fixed filename and keeps the BOM exactly once', () => {

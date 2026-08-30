@@ -7,6 +7,7 @@ export const CROWDSTRIKE_BLOCKING_CSV_COLUMNS = [
   'severity',
   'description',
   'platforms',
+  'expiration',
   'applied_globally',
 ]
 
@@ -103,9 +104,10 @@ export function normalizeCrowdStrikeSeverity(value) {
   return CROWDSTRIKE_DEFAULT_SEVERITY
 }
 
-export function getCrowdStrikeBlockingRows(indicators, { severity, description, includeDomains = false } = {}) {
+export function getCrowdStrikeBlockingRows(indicators, { severity, description, includeDomains = false, expiration = '' } = {}) {
   const normalizedSeverity = normalizeCrowdStrikeSeverity(severity)
   const safeDescription = sanitizeUserCsvField(description)
+  const safeExpiration = String(expiration || '')
   const exportTypeOrder = includeDomains
     ? CROWDSTRIKE_BLOCKING_EXPORT_TYPE_ORDER_WITH_DOMAINS
     : CROWDSTRIKE_BLOCKING_EXPORT_TYPE_ORDER
@@ -140,6 +142,7 @@ export function getCrowdStrikeBlockingRows(indicators, { severity, description, 
       severity: normalizedSeverity,
       description: safeDescription,
       platforms: CROWDSTRIKE_BLOCKING_FIXED_PLATFORMS,
+      expiration: safeExpiration,
       applied_globally: CROWDSTRIKE_BLOCKING_FIXED_APPLIED_GLOBALLY,
     })
   }
@@ -164,8 +167,8 @@ export function getCrowdStrikeTotalDetectedCount(indicators) {
   return (indicators || []).filter((indicator) => Boolean(indicator?.valid)).length
 }
 
-export function buildCrowdStrikeBlockingCsv(indicators, { severity, description, includeDomains = false } = {}) {
-  const rows = getCrowdStrikeBlockingRows(indicators, { severity, description, includeDomains })
+export function buildCrowdStrikeBlockingCsv(indicators, { severity, description, includeDomains = false, expiration = '' } = {}) {
+  const rows = getCrowdStrikeBlockingRows(indicators, { severity, description, includeDomains, expiration })
   if (!rows.length) {
     return null
   }
@@ -185,8 +188,9 @@ export function exportCrowdStrikeBlockingCsv(indicators, {
   description,
   includeDomains = false,
   campaignName: _campaignName,
+  expiration = '',
 } = {}) {
-  const exportData = buildCrowdStrikeBlockingCsv(indicators, { severity, description, includeDomains })
+  const exportData = buildCrowdStrikeBlockingCsv(indicators, { severity, description, includeDomains, expiration })
   if (!exportData) {
     return null
   }
