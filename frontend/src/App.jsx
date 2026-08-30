@@ -159,10 +159,8 @@ function App() {
   const [isGlobalFileDragActive, setIsGlobalFileDragActive] = useState(false)
   const [isControlPanelVisible, setIsControlPanelVisible] = useState(true)
   const [blockingOverrides, setBlockingOverrides] = useState({})
-  const [defenderExpirationMode, setDefenderExpirationMode] = useState(EXPIRATION_MODE.NEVER)
-  const [defenderExpirationDate, setDefenderExpirationDate] = useState('')
-  const [crowdStrikeExpirationMode, setCrowdStrikeExpirationMode] = useState(EXPIRATION_MODE.NEVER)
-  const [crowdStrikeExpirationDate, setCrowdStrikeExpirationDate] = useState('')
+  const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.NEVER)
+  const [expirationDate, setExpirationDate] = useState('')
   const [isSessionIdle, setIsSessionIdle] = useState(false)
   const isMountedRef = useRef(true)
   const idleTimerRef = useRef(null)
@@ -187,8 +185,7 @@ function App() {
     lastSuccessfulParseResult,
   })
 
-  const isDefenderExpirationValid = isExpirationConfigValid({ mode: defenderExpirationMode, date: defenderExpirationDate })
-  const isCrowdStrikeExpirationValid = isExpirationConfigValid({ mode: crowdStrikeExpirationMode, date: crowdStrikeExpirationDate })
+  const isExpirationValid = isExpirationConfigValid({ mode: expirationMode, date: expirationDate })
 
   const backendActionsDisabled = shouldDisableBackendActions(backendConnectionState, isProcessingInputs)
   const backendStatusContent = getBackendStatusContent(backendConnectionState)
@@ -206,11 +203,11 @@ function App() {
     includeDomains: includeDomainsInCrowdStrikeExport,
   })
   const qradarEligibleCount = getQradarEligibleCount(blockingEligibleIndicators)
-  const crowdStrikeExportDisabled = isDefenderExporting || crowdStrikeBlockingEligibleCount === 0 || !isCrowdStrikeExpirationValid
+  const crowdStrikeExportDisabled = isDefenderExporting || crowdStrikeBlockingEligibleCount === 0 || !isExpirationValid
   const qradarExportDisabled = isDefenderExporting || qradarEligibleCount === 0
   const crowdStrikeExportTitle = !isDefenderExporting && crowdStrikeBlockingEligibleCount === 0
     ? 'No blockable IOCs detected.'
-    : (!isDefenderExporting && crowdStrikeBlockingEligibleCount > 0 ? getExpirationBlockedTitle(isCrowdStrikeExpirationValid) : undefined)
+    : (!isDefenderExporting && crowdStrikeBlockingEligibleCount > 0 ? getExpirationBlockedTitle(isExpirationValid) : undefined)
   const qradarExportTitle = !isDefenderExporting && qradarEligibleCount === 0 ? 'No IPv4 indicators are available for QRadar export.' : undefined
   const validDetectedCount = getValidDetectedCount(parseResult)
   const queryCount = parseResult?.kqlQueries?.length || 0
@@ -538,7 +535,7 @@ function App() {
       return
     }
 
-    if (!isDefenderExpirationValid) {
+    if (!isExpirationValid) {
       setErrorMessage(EXPIRATION_EXPORT_BLOCKED_MESSAGE)
       return
     }
@@ -553,7 +550,7 @@ function App() {
         iocMetadata: payload.iocMetadata,
         campaignName: payload.campaignName,
         defaultCategory: payload.defaultCategory,
-        expirationTime: formatDefenderExpirationTime({ mode: defenderExpirationMode, date: defenderExpirationDate }),
+        expirationTime: formatDefenderExpirationTime({ mode: expirationMode, date: expirationDate }),
       })
 
       const excludedCount = countExcludedByInfrastructureGuard(parseResult?.indicators, parseResult?.infrastructure, blockingOverrides)
@@ -573,7 +570,7 @@ function App() {
   }
 
   const handleCrowdStrikeExport = () => {
-    if (!isCrowdStrikeExpirationValid) {
+    if (!isExpirationValid) {
       setErrorMessage(EXPIRATION_EXPORT_BLOCKED_MESSAGE)
       return
     }
@@ -586,7 +583,7 @@ function App() {
       description: crowdStrikeDescription,
       includeDomains: includeDomainsInCrowdStrikeExport,
       campaignName: crowdStrikeCampaignName,
-      expiration: formatCrowdStrikeExpiration({ mode: crowdStrikeExpirationMode, date: crowdStrikeExpirationDate }),
+      expiration: formatCrowdStrikeExpiration({ mode: expirationMode, date: expirationDate }),
     })
 
     if (!exported) {
@@ -648,10 +645,8 @@ function App() {
     setIsLookbackRefreshing(false)
     setCrowdStrikeSeverity(CROWDSTRIKE_DEFAULT_SEVERITY)
     setIncludeDomainsInCrowdStrikeExport(false)
-    setDefenderExpirationMode(EXPIRATION_MODE.NEVER)
-    setDefenderExpirationDate('')
-    setCrowdStrikeExpirationMode(EXPIRATION_MODE.NEVER)
-    setCrowdStrikeExpirationDate('')
+    setExpirationMode(EXPIRATION_MODE.NEVER)
+    setExpirationDate('')
     setWorkflowMode(WORKFLOW_MODE.DEFENDER)
     setDisplayedWorkflowMode(WORKFLOW_MODE.DEFENDER)
     setWorkflowTransitionPhase('in')
@@ -756,11 +751,11 @@ function App() {
     }
   }
 
-  const defenderExportDisabled = !isBackendConnected(backendConnectionState) || isDefenderExporting || !exportState.canExport || !isDefenderExpirationValid
+  const defenderExportDisabled = !isBackendConnected(backendConnectionState) || isDefenderExporting || !exportState.canExport || !isExpirationValid
   const defenderExportTitle = isBackendConnected(backendConnectionState) && !isDefenderExporting && !exportState.canExport
     ? exportState.error
     : (isBackendConnected(backendConnectionState) && !isDefenderExporting && exportState.canExport
-      ? getExpirationBlockedTitle(isDefenderExpirationValid)
+      ? getExpirationBlockedTitle(isExpirationValid)
       : undefined)
   const hasDefenderQuickExport = displayedWorkflowPresentation.isDefender && exportState.canExport && validDetectedCount > 0
   const hasCrowdStrikeQuickExport = displayedWorkflowPresentation.isCrowdStrike
@@ -1091,14 +1086,10 @@ function App() {
           openFilePickerRef.current = opener
         }}
         panelRef={controlPanelRef}
-        defenderExpirationMode={defenderExpirationMode}
-        defenderExpirationDate={defenderExpirationDate}
-        onDefenderExpirationModeChange={setDefenderExpirationMode}
-        onDefenderExpirationDateChange={setDefenderExpirationDate}
-        crowdStrikeExpirationMode={crowdStrikeExpirationMode}
-        crowdStrikeExpirationDate={crowdStrikeExpirationDate}
-        onCrowdStrikeExpirationModeChange={setCrowdStrikeExpirationMode}
-        onCrowdStrikeExpirationDateChange={setCrowdStrikeExpirationDate}
+        expirationMode={expirationMode}
+        expirationDate={expirationDate}
+        onExpirationModeChange={setExpirationMode}
+        onExpirationDateChange={setExpirationDate}
       />
 
       <ExportSuccessBanner

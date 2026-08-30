@@ -47,14 +47,10 @@ function ControlPanel({
   clearVersion,
   onRegisterOpenFilePicker,
   panelRef,
-  defenderExpirationMode,
-  defenderExpirationDate,
-  onDefenderExpirationModeChange,
-  onDefenderExpirationDateChange,
-  crowdStrikeExpirationMode,
-  crowdStrikeExpirationDate,
-  onCrowdStrikeExpirationModeChange,
-  onCrowdStrikeExpirationDateChange,
+  expirationMode,
+  expirationDate,
+  onExpirationModeChange,
+  onExpirationDateChange,
 }) {
   const uploadRef = useRef(null)
   const [isDragOver, setIsDragOver] = useState(false)
@@ -275,18 +271,18 @@ function ControlPanel({
           <ThemedSelect
             id="defenderExpirationMode"
             label="Expiration"
-            value={defenderExpirationMode}
-            onValueChange={onDefenderExpirationModeChange}
+            value={expirationMode}
+            onValueChange={onExpirationModeChange}
             disabled={isProcessingInputs}
             options={EXPIRATION_MODE_OPTIONS}
           />
-          {defenderExpirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
+          {expirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
             <input
               type="date"
               className="expiration-date-input"
-              value={defenderExpirationDate}
+              value={expirationDate}
               min={minExpirationDate}
-              onChange={(event) => onDefenderExpirationDateChange(event.target.value)}
+              onChange={(event) => onExpirationDateChange(event.target.value)}
               disabled={isProcessingInputs}
               aria-label="Defender expiration date"
             />
@@ -316,18 +312,18 @@ function ControlPanel({
             <ThemedSelect
               id="crowdstrikeExpirationMode"
               label="Expiration"
-              value={crowdStrikeExpirationMode}
-              onValueChange={onCrowdStrikeExpirationModeChange}
+              value={expirationMode}
+              onValueChange={onExpirationModeChange}
               disabled={isProcessingInputs}
               options={EXPIRATION_MODE_OPTIONS}
             />
-            {crowdStrikeExpirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
+            {expirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
               <input
                 type="date"
                 className="expiration-date-input"
-                value={crowdStrikeExpirationDate}
+                value={expirationDate}
                 min={minExpirationDate}
-                onChange={(event) => onCrowdStrikeExpirationDateChange(event.target.value)}
+                onChange={(event) => onExpirationDateChange(event.target.value)}
                 disabled={isProcessingInputs}
                 aria-label="CrowdStrike expiration date"
               />

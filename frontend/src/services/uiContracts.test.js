@@ -673,7 +673,7 @@ test('disabled export actions explain why when the reason is meaningful', () => 
   assert.equal(appSource.includes('const crowdStrikeExportTitle = !isDefenderExporting && crowdStrikeBlockingEligibleCount === 0'), true)
   assert.equal(appSource.includes("? 'No blockable IOCs detected.'"), true)
   assert.equal(
-    appSource.includes(': (!isDefenderExporting && crowdStrikeBlockingEligibleCount > 0 ? getExpirationBlockedTitle(isCrowdStrikeExpirationValid) : undefined)'),
+    appSource.includes(': (!isDefenderExporting && crowdStrikeBlockingEligibleCount > 0 ? getExpirationBlockedTitle(isExpirationValid) : undefined)'),
     true,
   )
   assert.equal(appSource.includes("const qradarExportTitle = !isDefenderExporting && qradarEligibleCount === 0 ? 'No IPv4 indicators are available for QRadar export.' : undefined"), true)
@@ -1530,16 +1530,66 @@ test('Expiration does not appear as a QRadar setting - QRadar export/schema are 
   assert.equal(appSource.includes('const qradarExportDisabled = isDefenderExporting || qradarEligibleCount === 0'), true)
 })
 
-test('Defender and CrowdStrike expiration mode both default to Never expires, as two independent state slots', () => {
+test('Expiration is a single shared state: one mode slot and one date slot, not separate Defender/CrowdStrike pairs', () => {
   const source = readFileSync(appPath, 'utf8')
 
-  assert.equal(source.includes("const [defenderExpirationMode, setDefenderExpirationMode] = useState(EXPIRATION_MODE.NEVER)"), true)
-  assert.equal(source.includes("const [crowdStrikeExpirationMode, setCrowdStrikeExpirationMode] = useState(EXPIRATION_MODE.NEVER)"), true)
-  assert.equal(source.includes("const [defenderExpirationDate, setDefenderExpirationDate] = useState('')"), true)
-  assert.equal(source.includes("const [crowdStrikeExpirationDate, setCrowdStrikeExpirationDate] = useState('')"), true)
+  assert.equal(source.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.NEVER)"), true)
+  assert.equal(source.includes("const [expirationDate, setExpirationDate] = useState('')"), true)
+
+  // The old per-platform state pairs no longer exist anywhere in App.jsx.
+  assert.equal(source.includes('defenderExpirationMode'), false)
+  assert.equal(source.includes('defenderExpirationDate'), false)
+  assert.equal(source.includes('crowdStrikeExpirationMode'), false)
+  assert.equal(source.includes('crowdStrikeExpirationDate'), false)
+
+  // There is exactly one useState call for expiration mode and one for expiration date.
+  assert.equal((source.match(/useState\(EXPIRATION_MODE\.NEVER\)/g) || []).length, 1)
 })
 
-test('Switching workflows does not reset or couple Defender/CrowdStrike expiration state', () => {
+test('Both Defender and CrowdStrike Expiration controls consume the same shared expirationMode/expirationDate props and handlers', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  // Prop declarations: shared, singular - no per-platform variants remain.
+  assert.equal(source.includes('  expirationMode,'), true)
+  assert.equal(source.includes('  expirationDate,'), true)
+  assert.equal(source.includes('  onExpirationModeChange,'), true)
+  assert.equal(source.includes('  onExpirationDateChange,'), true)
+  assert.equal(source.includes('defenderExpirationMode,'), false)
+  assert.equal(source.includes('crowdStrikeExpirationMode,'), false)
+
+  // Both the Defender and the CrowdStrike Expiration <ThemedSelect> read/write the same state.
+  assert.equal((source.match(/value=\{expirationMode\}/g) || []).length, 2)
+  assert.equal((source.match(/onValueChange=\{onExpirationModeChange\}/g) || []).length, 2)
+
+  // Both date <input>s read/write the same state.
+  assert.equal((source.match(/value=\{expirationDate\}/g) || []).length, 2)
+  assert.equal((source.match(/onChange=\{\(event\) => onExpirationDateChange\(event\.target\.value\)\}/g) || []).length, 2)
+})
+
+test('App.jsx passes the exact same expiration state and handlers to ControlPanel for both workflows (no per-platform props)', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes('expirationMode={expirationMode}'), true)
+  assert.equal(source.includes('expirationDate={expirationDate}'), true)
+  assert.equal(source.includes('onExpirationModeChange={setExpirationMode}'), true)
+  assert.equal(source.includes('onExpirationDateChange={setExpirationDate}'), true)
+
+  // Each prop/handler is wired exactly once - there is nothing left to keep two copies in sync.
+  assert.equal((source.match(/expirationMode=\{expirationMode\}/g) || []).length, 1)
+  assert.equal((source.match(/onExpirationModeChange=\{setExpirationMode\}/g) || []).length, 1)
+})
+
+test('Selecting Expires on date (or Never expires) in either workflow is automatically reflected in the other, because both read the same state', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  // Both gates test the identical shared variable, not two independently-settable variables -
+  // so setting it once necessarily changes what both branches would render.
+  assert.equal((source.match(/\{expirationMode === EXPIRATION_MODE\.EXPIRES_ON_DATE && \(/g) || []).length, 2)
+  assert.equal(source.includes('defenderExpirationMode ==='), false)
+  assert.equal(source.includes('crowdStrikeExpirationMode ==='), false)
+})
+
+test('Switching workflows does not copy, reset, or transform expiration state', () => {
   const source = readFileSync(appPath, 'utf8')
 
   // The only place expiration state is reset is handleClear (a full session reset) - not the
@@ -1561,8 +1611,7 @@ test('Expires on date renders a native <input type="date"> gated by EXPIRATION_M
   const source = readFileSync(controlPanelPath, 'utf8')
 
   assert.equal((source.match(/type="date"/g) || []).length, 2)
-  assert.equal(source.includes('{defenderExpirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && ('), true)
-  assert.equal(source.includes('{crowdStrikeExpirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && ('), true)
+  assert.equal((source.match(/\{expirationMode === EXPIRATION_MODE\.EXPIRES_ON_DATE && \(/g) || []).length, 2)
   // No third-party date-picker dependency was introduced.
   assert.equal(source.includes('react-datepicker'), false)
   assert.equal(source.includes('flatpickr'), false)
@@ -1573,7 +1622,7 @@ test('Never expires renders no date input and requires no date value', () => {
 
   // Both date inputs are exclusively inside their EXPIRES_ON_DATE-gated block - structurally,
   // when mode is NEVER neither <input type="date"> can render.
-  const defenderGateIndex = source.indexOf('{defenderExpirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (')
+  const defenderGateIndex = source.indexOf('{expirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (')
   const defenderDateInputIndex = source.indexOf('type="date"', defenderGateIndex)
   const defenderGateCloseIndex = source.indexOf(')}', defenderDateInputIndex)
   assert.ok(defenderDateInputIndex > defenderGateIndex && defenderDateInputIndex < defenderGateCloseIndex)
@@ -1593,24 +1642,22 @@ test('Minimum selectable expiration date is tomorrow, sourced from getMinimumExp
   assert.equal(minDateFunctionBody.includes('getDate() + 1'), true)
 })
 
-test('An invalid/missing expiration date blocks the relevant export via existing disabled/title conventions', () => {
+test('An invalid/missing expiration date blocks BOTH Defender and CrowdStrike exports, since they share one validity flag', () => {
   const source = readFileSync(appPath, 'utf8')
 
-  assert.equal(source.includes('const isDefenderExpirationValid = isExpirationConfigValid({ mode: defenderExpirationMode, date: defenderExpirationDate })'), true)
-  assert.equal(source.includes('const isCrowdStrikeExpirationValid = isExpirationConfigValid({ mode: crowdStrikeExpirationMode, date: crowdStrikeExpirationDate })'), true)
-  assert.equal(source.includes('|| !isDefenderExpirationValid'), true)
-  assert.equal(source.includes('|| !isCrowdStrikeExpirationValid'), true)
+  assert.equal(source.includes('const isExpirationValid = isExpirationConfigValid({ mode: expirationMode, date: expirationDate })'), true)
+  // Exactly one shared validity flag - not two independent ones.
+  assert.equal((source.match(/isExpirationConfigValid\(/g) || []).length, 1)
+  assert.equal((source.match(/\|\| !isExpirationValid/g) || []).length, 2)
 
   // Defense in depth: the export handlers also refuse to run, not just the disabled attribute.
-  assert.equal(source.includes('if (!isDefenderExpirationValid) {'), true)
-  assert.equal(source.includes('if (!isCrowdStrikeExpirationValid) {'), true)
+  assert.equal((source.match(/if \(!isExpirationValid\) \{/g) || []).length, 2)
   assert.equal((source.match(/setErrorMessage\(EXPIRATION_EXPORT_BLOCKED_MESSAGE\)/g) || []).length, 2)
 
   // Never silently falls back to Never expires, and never auto-picks a date.
-  assert.equal(source.includes('setDefenderExpirationMode(EXPIRATION_MODE.NEVER)') === source.includes('handleClear'), true)
   const exportHandlersSection = source.slice(source.indexOf('const handleDefenderExport'), source.indexOf('const handleClear'))
-  assert.equal(exportHandlersSection.includes('setDefenderExpirationMode'), false)
-  assert.equal(exportHandlersSection.includes('setCrowdStrikeExpirationMode'), false)
+  assert.equal(exportHandlersSection.includes('setExpirationMode'), false)
+  assert.equal(exportHandlersSection.includes('setExpirationDate'), false)
 })
 
 test('Changing expiration does not require re-analysis - it is absent from the parse/analysis payload', () => {
