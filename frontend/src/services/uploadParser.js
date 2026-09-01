@@ -1,5 +1,3 @@
-import * as XLSX from 'xlsx'
-
 function normalizeHeader(value) {
   return String(value || '').trim().toLowerCase()
 }
@@ -312,7 +310,11 @@ function parseCsvContent(text, sourceFile) {
   return parseStructuredRows(rows, sourceFile, 'Uploaded CSV is empty.')
 }
 
-function parseXlsxContent(buffer, sourceFile) {
+async function parseXlsxContent(buffer, sourceFile) {
+  // Lazy-loaded: xlsx (SheetJS) is a large library only needed when an analyst actually
+  // uploads an .xlsx file. Loading it dynamically here (instead of a static top-level import)
+  // keeps it out of the initial JS bundle for every other page load.
+  const XLSX = await import('xlsx')
   let workbook
 
   try {
@@ -428,7 +430,7 @@ export async function parseUploadedFiles(files) {
 
     if (fileName.endsWith('.xlsx')) {
       const arrayBuffer = await file.arrayBuffer()
-      const parsed = parseXlsxContent(arrayBuffer, file.name)
+      const parsed = await parseXlsxContent(arrayBuffer, file.name)
       combinedIocs.push(...parsed.iocs)
       campaignCandidates.push(...parsed.campaignCandidates)
       metadataEntries.push(...parsed.metadataEntries)

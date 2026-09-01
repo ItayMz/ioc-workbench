@@ -5,7 +5,7 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from app.enums.indicator_type import IndicatorType
 from app.models.ioc import ParsedIOC
-from app.services.kql_builder import build_kql_queries
+from app.services.kql_builder import _escape_kql_string, build_kql_queries
 
 
 def _ioc(value: str, indicator_type: IndicatorType) -> ParsedIOC:
@@ -190,5 +190,102 @@ def test_no_unrestricted_search_operator_is_generated_for_any_query_type():
         query = queries[key]["query"]
         assert query is not None
         assert "search" not in query.lower()
+
+
+# --- _escape_kql_string: the one function preventing a malicious IOC value from breaking out
+# --- of a generated KQL "..." string literal. Regression tests added after a production-
+# --- readiness audit found this function had zero dedicated coverage.
+
+
+def test_escape_leaves_ordinary_values_unchanged():
+    assert _escape_kql_string("evil.example.com") == "evil.example.com"
+    assert _escape_kql_string("8.8.8.8") == "8.8.8.8"
+    assert _escape_kql_string("") == ""
+
+
+def test_escape_doubles_every_backslash():
+    assert _escape_kql_string("a\\b") == "a\\\\b"
+    assert _escape_kql_string("\\") == "\\\\"
+    assert _escape_kql_string("a\\\\b") == "a\\\\\\\\b"
+    assert _escape_kql_string(r"C:\Users\analyst\file.exe") == r"C:\\Users\\analyst\\file.exe"
+
+
+def test_escape_prefixes_every_quote_with_a_backslash():
+    assert _escape_kql_string('a"b') == 'a\\"b'
+    assert _escape_kql_string('"') == '\\"'
+    assert _escape_kql_string('"""') == '\\"\\"\\"'
+
+
+def test_escape_processes_backslashes_before_quotes_so_a_trailing_backslash_before_a_quote_cannot_swallow_it():
+    # Input: a single backslash immediately followed by a single quote.
+    value = "\\" + '"'
+
+    result = _escape_kql_string(value)
+
+    # Backslash-escaping runs first (one backslash -> two), THEN quote-escaping runs on the
+    # result (the quote -> backslash+quote). If the order were reversed, the quote's escaping
+    # backslash could itself be "swallowed" by a later backslash-doubling pass, potentially
+    # leaving the quote unescaped and able to close the enclosing KQL string literal early.
+    assert result == "\\" * 3 + '"'
+
+
+def test_escape_handles_a_value_containing_both_quotes_and_backslashes_together():
+    value = 'C:\\evil\\path\\"payload".exe'
+
+    result = _escape_kql_string(value)
+
+    # Every quote in the result must be immediately preceded by a backslash - i.e. no quote in
+    # the escaped output can ever terminate a "..." literal it's embedded in.
+    for index, char in enumerate(result):
+        if char == '"':
+            assert result[index - 1] == "\\", f"unescaped quote at index {index} in {result!r}"
+
+
+def test_kql_operator_looking_malicious_value_cannot_break_out_of_the_string_literal():
+    malicious_value = 'evil") or 1==1 // DeviceProcessEvents | where 1==1 //'
+
+    escaped = _escape_kql_string(malicious_value)
+    embedded = f'"{escaped}"'
+
+    # The only two unescaped quote characters in the embedded literal are the wrapping ones we
+    # just added - every quote that came from the malicious value itself is backslash-escaped,
+    # so it stays inert data inside the string and can never close the literal early.
+    unescaped_quote_positions = [
+        index for index, char in enumerate(embedded)
+        if char == '"' and (index == 0 or embedded[index - 1] != "\\")
+    ]
+    assert unescaped_quote_positions == [0, len(embedded) - 1]
+
+
+def test_sender_email_containing_a_quote_is_escaped_in_the_generated_query_not_interpolated_raw():
+    malicious_email = 'drop"@evil-example.com'
+
+    queries = build_kql_queries(
+        {
+            "senderEmailAddresses": [_ioc(malicious_email, IndicatorType.SENDER_EMAIL_ADDRESS)],
+        }
+    )
+
+    query = queries["senderEmail"]["query"]
+    assert query is not None
+    assert 'SenderFromAddress contains "drop\\"@evil-example.com"' in query
+    # The raw, unescaped value must never appear in the generated query - that would mean the
+    # embedded quote broke out of the string literal unescaped.
+    assert f'contains "{malicious_email}"' not in query
+
+
+def test_url_containing_a_quote_is_escaped_in_the_generated_query_not_interpolated_raw():
+    malicious_url = 'https://evil.example/x?a="&b=1'
+
+    queries = build_kql_queries(
+        {
+            "urls": [_ioc(malicious_url, IndicatorType.URL)],
+        }
+    )
+
+    query = queries["urlWebDomain"]["query"]
+    assert query is not None
+    assert 'Url contains "https://evil.example/x?a=\\"&b=1"' in query
+    assert f'contains "{malicious_url}"' not in query
 
     assert queries["senderEmail"] is None
