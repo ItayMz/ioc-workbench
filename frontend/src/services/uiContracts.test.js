@@ -31,6 +31,9 @@ const expirationPolicyPath = resolve(process.cwd(), 'src/services/expirationPoli
 const sessionIdlePath = resolve(process.cwd(), 'src/services/sessionIdle.js')
 const defenderExportNoticePath = resolve(process.cwd(), 'src/services/defenderExportNotice.js')
 const additionalInvestigationGuidancePath = resolve(process.cwd(), 'src/services/additionalInvestigationGuidance.js')
+const globalFileDropHookPath = resolve(process.cwd(), 'src/hooks/useGlobalFileDrop.js')
+const sessionIdleHookPath = resolve(process.cwd(), 'src/hooks/useSessionIdle.js')
+const expirationPolicyHookPath = resolve(process.cwd(), 'src/hooks/useExpirationPolicy.js')
 
 test('Detected Indicators controls use chip filters and a unified copy action', () => {
   const componentSource = readFileSync(indicatorResultsPath, 'utf8')
@@ -270,23 +273,37 @@ test('Floating export bar component renders workflow-specific actions and keyboa
   assert.equal(source.includes('type="button"'), true)
 })
 
-test('App supports global file drag-and-drop overlay with drag counter and file-only filtering', () => {
+test('App wires up global file drag-and-drop via the useGlobalFileDrop hook', () => {
   const source = readFileSync(appPath, 'utf8')
 
-  assert.equal(source.includes('function hasFilesInDataTransfer(dataTransfer)'), true)
-  assert.equal(source.includes("Array.from(dataTransfer.types || []).includes('Files')"), true)
-  assert.equal(source.includes('const [isGlobalFileDragActive, setIsGlobalFileDragActive] = useState(false)'), true)
-  assert.equal(source.includes('const globalFileDragDepthRef = useRef(0)'), true)
-  assert.equal(source.includes('globalFileDragDepthRef.current += 1'), true)
-  assert.equal(source.includes('globalFileDragDepthRef.current = Math.max(0, globalFileDragDepthRef.current - 1)'), true)
-  assert.equal(source.includes("window.addEventListener('dragenter', handleWindowDragEnter, true)"), true)
-  assert.equal(source.includes("window.addEventListener('dragover', handleWindowDragOver, true)"), true)
-  assert.equal(source.includes("window.addEventListener('dragleave', handleWindowDragLeave, true)"), true)
-  assert.equal(source.includes("window.addEventListener('drop', handleWindowDrop, true)"), true)
-  assert.equal(source.includes('event.preventDefault()'), true)
-  assert.equal(source.includes('await handleUpload(files)'), true)
+  assert.equal(source.includes("import { useGlobalFileDrop } from './hooks/useGlobalFileDrop.js'"), true)
+  assert.equal(source.includes('const isGlobalFileDragActive = useGlobalFileDrop(handleUpload)'), true)
   assert.equal(source.includes('className="global-file-drop-overlay"'), true)
   assert.equal(source.includes('DROP FILES ANYWHERE'), true)
+
+  // The extraction should have actually moved the implementation out, not just added a
+  // wrapper - App.jsx must no longer contain the raw drag/drop event-handling logic itself.
+  assert.equal(source.includes('function hasFilesInDataTransfer'), false)
+  assert.equal(source.includes("window.addEventListener('dragenter'"), false)
+})
+
+test('useGlobalFileDrop hook implements drag counter, file-only filtering, and hands off dropped files', () => {
+  const source = readFileSync(globalFileDropHookPath, 'utf8')
+
+  assert.equal(source.includes('export function hasFilesInDataTransfer(dataTransfer)'), true)
+  assert.equal(source.includes("Array.from(dataTransfer.types || []).includes('Files')"), true)
+  assert.equal(source.includes('export function useGlobalFileDrop(onFilesDropped)'), true)
+  assert.equal(source.includes('const [isActive, setIsActive] = useState(false)'), true)
+  assert.equal(source.includes('const dragDepthRef = useRef(0)'), true)
+  assert.equal(source.includes('dragDepthRef.current += 1'), true)
+  assert.equal(source.includes('dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)'), true)
+  assert.equal(source.includes("window.addEventListener('dragenter', handleDragEnter, true)"), true)
+  assert.equal(source.includes("window.addEventListener('dragover', handleDragOver, true)"), true)
+  assert.equal(source.includes("window.addEventListener('dragleave', handleDragLeave, true)"), true)
+  assert.equal(source.includes("window.addEventListener('drop', handleDrop, true)"), true)
+  assert.equal(source.includes('event.preventDefault()'), true)
+  assert.equal(source.includes('await onFilesDropped(files)'), true)
+  assert.equal(source.includes('return isActive'), true)
 })
 
 test('Global drop overlay styles are full-page, dark, and readable with reduced-motion support', () => {
@@ -1534,26 +1551,31 @@ test('Expiration does not appear as a QRadar setting - QRadar export/schema are 
   assert.equal(appSource.includes('const qradarExportDisabled = isDefenderExporting || qradarEligibleCount === 0'), true)
 })
 
-test('Expiration is a single shared state: one mode slot and one date slot, not separate Defender/CrowdStrike pairs', () => {
-  const source = readFileSync(appPath, 'utf8')
+test('Expiration is a single shared state: one mode slot and one date slot, owned by useExpirationPolicy', () => {
+  const hookSource = readFileSync(expirationPolicyHookPath, 'utf8')
+  const appSource = readFileSync(appPath, 'utf8')
 
-  assert.equal(source.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)"), true)
-  assert.equal(source.includes("const [expirationDate, setExpirationDate] = useState('')"), true)
+  assert.equal(hookSource.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)"), true)
+  assert.equal(hookSource.includes("const [expirationDate, setExpirationDate] = useState('')"), true)
+  // Exactly one useState call for expiration mode and one for expiration date - not two
+  // independent per-platform pairs.
+  assert.equal((hookSource.match(/useState\(EXPIRATION_MODE\.BEST_PRACTICE\)/g) || []).length, 1)
 
-  // The old per-platform state pairs no longer exist anywhere in App.jsx.
-  assert.equal(source.includes('defenderExpirationMode'), false)
-  assert.equal(source.includes('defenderExpirationDate'), false)
-  assert.equal(source.includes('crowdStrikeExpirationMode'), false)
-  assert.equal(source.includes('crowdStrikeExpirationDate'), false)
-
-  // There is exactly one useState call for expiration mode and one for expiration date.
-  assert.equal((source.match(/useState\(EXPIRATION_MODE\.BEST_PRACTICE\)/g) || []).length, 1)
+  // App.jsx no longer declares this state itself - it consumes the hook, and the old
+  // per-platform state pairs never existed anywhere.
+  assert.equal(appSource.includes("import { useExpirationPolicy } from './hooks/useExpirationPolicy.js'"), true)
+  assert.equal(appSource.includes('useExpirationPolicy()'), true)
+  assert.equal(appSource.includes('useState(EXPIRATION_MODE.BEST_PRACTICE)'), false)
+  assert.equal(appSource.includes('defenderExpirationMode'), false)
+  assert.equal(appSource.includes('defenderExpirationDate'), false)
+  assert.equal(appSource.includes('crowdStrikeExpirationMode'), false)
+  assert.equal(appSource.includes('crowdStrikeExpirationDate'), false)
 })
 
 test('Best Practice is the default expiration mode', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const hookSource = readFileSync(expirationPolicyHookPath, 'utf8')
 
-  assert.equal(source.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)"), true)
+  assert.equal(hookSource.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)"), true)
   assert.equal(EXPIRATION_MODE_OPTIONS[0].value, EXPIRATION_MODE.BEST_PRACTICE)
   assert.equal(EXPIRATION_MODE_OPTIONS[0].label, 'Best Practice')
 })
@@ -1571,15 +1593,20 @@ test('Clear resets shared Expiration mode to Best Practice and clears any manual
 })
 
 test('Best Practice export resolution uses a per-row/per-type resolver from expirationPolicy.js, reusing the platform formatters', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const hookSource = readFileSync(expirationPolicyHookPath, 'utf8')
+  const appSource = readFileSync(appPath, 'utf8')
 
-  assert.equal(source.includes("from './services/expirationPolicy.js'"), true)
-  assert.equal(source.includes('formatCrowdStrikeBestPracticeExpiration'), true)
-  assert.equal(source.includes('formatDefenderBestPracticeExpirationTime'), true)
-  assert.equal(source.includes('const resolveDefenderExpirationTime = expirationMode === EXPIRATION_MODE.BEST_PRACTICE'), true)
-  assert.equal(source.includes('const resolveCrowdStrikeExpiration = expirationMode === EXPIRATION_MODE.BEST_PRACTICE'), true)
-  assert.equal(source.includes('expirationTime: resolveDefenderExpirationTime,'), true)
-  assert.equal(source.includes('expiration: resolveCrowdStrikeExpiration,'), true)
+  assert.equal(hookSource.includes("from '../services/expirationPolicy.js'"), true)
+  assert.equal(hookSource.includes('formatCrowdStrikeBestPracticeExpiration'), true)
+  assert.equal(hookSource.includes('formatDefenderBestPracticeExpirationTime'), true)
+  assert.equal(hookSource.includes('const resolveDefenderExpirationTime = expirationMode === EXPIRATION_MODE.BEST_PRACTICE'), true)
+  assert.equal(hookSource.includes('const resolveCrowdStrikeExpiration = expirationMode === EXPIRATION_MODE.BEST_PRACTICE'), true)
+
+  // App.jsx no longer computes the resolvers itself - it just wires the hook's output through to
+  // the export handlers.
+  assert.equal(appSource.includes("from './services/expirationPolicy.js'"), false)
+  assert.equal(appSource.includes('expirationTime: resolveDefenderExpirationTime,'), true)
+  assert.equal(appSource.includes('expiration: resolveCrowdStrikeExpiration,'), true)
 })
 
 // ==================================================
@@ -1966,11 +1993,14 @@ test('Minimum selectable expiration date is tomorrow, sourced from getMinimumExp
 })
 
 test('An invalid/missing expiration date blocks BOTH Defender and CrowdStrike exports, since they share one validity flag', () => {
+  const hookSource = readFileSync(expirationPolicyHookPath, 'utf8')
   const source = readFileSync(appPath, 'utf8')
 
-  assert.equal(source.includes('const isExpirationValid = isExpirationConfigValid({ mode: expirationMode, date: expirationDate })'), true)
+  assert.equal(hookSource.includes('const isExpirationValid = isExpirationConfigValid({ mode: expirationMode, date: expirationDate })'), true)
   // Exactly one shared validity flag - not two independent ones.
-  assert.equal((source.match(/isExpirationConfigValid\(/g) || []).length, 1)
+  assert.equal((hookSource.match(/isExpirationConfigValid\(/g) || []).length, 1)
+  // App.jsx no longer computes validity itself - it just consumes isExpirationValid from the hook.
+  assert.equal(source.includes('isExpirationConfigValid'), false)
   assert.equal((source.match(/\|\| !isExpirationValid/g) || []).length, 2)
 
   // Defense in depth: the export handlers also refuse to run, not just the disabled attribute.
@@ -2005,17 +2035,22 @@ test('Changing expiration does not require re-analysis - it is absent from the p
 // Inactivity / Session idle
 // ==================================================
 
-test('Inactivity timeout is exactly 15 minutes and App.jsx uses the shared constant (not a local literal)', () => {
+test('Inactivity timeout is exactly 15 minutes and useSessionIdle uses the shared constant (not a local literal)', () => {
   const sessionIdleSource = readFileSync(sessionIdlePath, 'utf8')
+  const hookSource = readFileSync(sessionIdleHookPath, 'utf8')
   const appSource = readFileSync(appPath, 'utf8')
 
   assert.equal(sessionIdleSource.includes('export const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000'), true)
-  assert.equal(appSource.includes('}, INACTIVITY_TIMEOUT_MS)'), true)
-  assert.equal(appSource.includes('900000'), false)
+  assert.equal(hookSource.includes('}, INACTIVITY_TIMEOUT_MS)'), true)
+  assert.equal(hookSource.includes('900000'), false)
+
+  // App.jsx no longer contains this timer logic at all - only the hook call.
+  assert.equal(appSource.includes('const isSessionIdle = useSessionIdle()'), true)
+  assert.equal(appSource.includes('INACTIVITY_TIMEOUT_MS'), false)
 })
 
 test('Session idle defaults to false and is not shown during normal activity', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const source = readFileSync(sessionIdleHookPath, 'utf8')
 
   assert.equal(source.includes("const [isSessionIdle, setIsSessionIdle] = useState(false)"), true)
 })
@@ -2046,7 +2081,7 @@ test('Session idle copy never claims the backend is disconnected/offline/unavail
 })
 
 test('Meaningful activity clears Session idle and reschedules the inactivity timer in one centralized handler', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const source = readFileSync(sessionIdleHookPath, 'utf8')
 
   const handlerStart = source.indexOf('const handleSessionActivity = () => {')
   const handlerEnd = source.indexOf('}', source.indexOf('scheduleIdleTimer()', handlerStart)) + 1
@@ -2062,22 +2097,17 @@ test('Meaningful activity clears Session idle and reschedules the inactivity tim
 })
 
 test('Reaching the inactivity threshold makes zero backend calls - no health check, fetch, or polling', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const source = readFileSync(sessionIdleHookPath, 'utf8')
 
-  const effectStart = source.indexOf('useEffect(() => {\r\n    const clearIdleTimer = () => {')
-  const fallbackEffectStart = effectStart === -1 ? source.indexOf('const clearIdleTimer = () => {') : effectStart
-  const effectEnd = source.indexOf('}, [])', fallbackEffectStart) + '}, [])'.length
-  assert.notEqual(fallbackEffectStart, -1)
-  const effectBody = source.slice(fallbackEffectStart, effectEnd)
+  assert.equal(source.includes('checkBackendHealth'), false)
+  assert.equal(source.includes('fetch('), false)
+  assert.equal(source.includes('runHealthCheck'), false)
+  assert.equal(source.includes('parseIocsWithMetadata'), false)
+  assert.equal(source.includes('setInterval'), false)
 
-  assert.equal(effectBody.includes('checkBackendHealth'), false)
-  assert.equal(effectBody.includes('fetch('), false)
-  assert.equal(effectBody.includes('runHealthCheck'), false)
-  assert.equal(effectBody.includes('parseIocsWithMetadata'), false)
-  assert.equal(effectBody.includes('setInterval'), false)
-
-  // No setInterval-based polling exists anywhere in the whole file (session-wide guarantee).
-  assert.equal(source.includes('setInterval('), false)
+  // No setInterval-based polling exists anywhere in App.jsx either (session-wide guarantee).
+  const appSource = readFileSync(appPath, 'utf8')
+  assert.equal(appSource.includes('setInterval('), false)
 })
 
 test('Actual backend connectivity failure takes precedence - Session idle never renders unless backend is CONNECTED', () => {
@@ -2106,7 +2136,7 @@ test('Existing Refresh page recovery and backend-status behavior are unaffected 
 })
 
 test('Idle timer and activity listeners are symmetrically cleaned up on unmount', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const source = readFileSync(sessionIdleHookPath, 'utf8')
 
   const effectStart = source.indexOf('const clearIdleTimer = () => {')
   const effectEnd = source.indexOf('}, [])', effectStart) + '}, [])'.length
@@ -2124,7 +2154,7 @@ test('Idle timer and activity listeners are symmetrically cleaned up on unmount'
 })
 
 test('Activity tracking never calls preventDefault/stopPropagation and listens passively', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const source = readFileSync(sessionIdleHookPath, 'utf8')
 
   const handlerStart = source.indexOf('const handleSessionActivity = () => {')
   const handlerEnd = source.indexOf('}', source.indexOf('scheduleIdleTimer()', handlerStart)) + 1
@@ -2135,12 +2165,13 @@ test('Activity tracking never calls preventDefault/stopPropagation and listens p
   assert.equal(source.includes("{ passive: true })"), true)
 })
 
-test('Activity tracking is a separate effect from the global Escape handler and does not alter Escape safety', () => {
-  const source = readFileSync(appPath, 'utf8')
+test('Activity tracking now lives in its own hook file, entirely separate from the global Escape handler in App.jsx', () => {
+  const appSource = readFileSync(appPath, 'utf8')
+  const hookSource = readFileSync(sessionIdleHookPath, 'utf8')
 
-  const escapeEffectStart = source.indexOf("if (event.key === 'Escape') {")
-  const escapeEffectEnd = source.indexOf('if (event.ctrlKey && event.shiftKey', escapeEffectStart)
-  const escapeBlock = source.slice(escapeEffectStart, escapeEffectEnd)
+  const escapeEffectStart = appSource.indexOf("if (event.key === 'Escape') {")
+  const escapeEffectEnd = appSource.indexOf('if (event.ctrlKey && event.shiftKey', escapeEffectStart)
+  const escapeBlock = appSource.slice(escapeEffectStart, escapeEffectEnd)
 
   // The Escape block is untouched: editable-target guard still short-circuits before Clear,
   // still never blurs, and still never calls preventDefault ahead of the guard.
@@ -2148,15 +2179,11 @@ test('Activity tracking is a separate effect from the global Escape handler and 
   assert.equal(escapeBlock.includes("targetTagName === 'TEXTAREA'"), true)
   assert.equal(escapeBlock.includes('event.target?.isContentEditable'), true)
   assert.equal(escapeBlock.includes('.blur()'), false)
-  assert.equal(escapeBlock.includes('handleSessionActivity'), false)
-  assert.equal(escapeBlock.includes('SESSION_ACTIVITY_EVENT_NAMES'), false)
 
-  // The inactivity effect is registered as its own, separate useEffect (mount-once deps).
-  const inactivityEffectIndex = source.indexOf('const clearIdleTimer = () => {')
-  const escapeUseEffectIndex = source.lastIndexOf('useEffect(() => {', escapeEffectStart)
-  const inactivityUseEffectIndex = source.lastIndexOf('useEffect(() => {', inactivityEffectIndex)
-  assert.notEqual(escapeUseEffectIndex, -1)
-  assert.notEqual(inactivityUseEffectIndex, -1)
-  assert.notEqual(escapeUseEffectIndex, inactivityUseEffectIndex)
+  // Not just a different effect within App.jsx - the inactivity-tracking logic doesn't exist
+  // in App.jsx at all any more (stronger separation than before the extraction).
+  assert.equal(appSource.includes('handleSessionActivity'), false)
+  assert.equal(appSource.includes('SESSION_ACTIVITY_EVENT_NAMES'), false)
+  assert.equal(hookSource.includes('handleSessionActivity'), true)
 })
 

@@ -1,5 +1,7 @@
 import { downloadCsvContent } from './downloadFile.js'
 import { compareExportRowsByTypeThenValue } from './exportRowSorting.js'
+import { escapeCsvField } from './csvEncoding.js'
+import { resolveCategoryAlias } from './defenderCategories.js'
 
 export const DEFENDER_CSV_FILENAME = 'defender_iocs.csv'
 
@@ -17,54 +19,6 @@ const DEFENDER_CSV_HEADERS = [
   'MitreTechniques',
   'GenerateAlert',
 ]
-
-const CATEGORY_ALIASES = {
-  collection: 'Collection',
-  commandandcontrol: 'CommandAndControl',
-  'command and control': 'CommandAndControl',
-  c2: 'CommandAndControl',
-  credentialaccess: 'CredentialAccess',
-  'credential access': 'CredentialAccess',
-  defenseevasion: 'DefenseEvasion',
-  'defense evasion': 'DefenseEvasion',
-  discovery: 'Discovery',
-  execution: 'Execution',
-  exfiltration: 'Exfiltration',
-  exploit: 'Exploit',
-  initialaccess: 'InitialAccess',
-  'initial access': 'InitialAccess',
-  lateralmovement: 'LateralMovement',
-  'lateral movement': 'LateralMovement',
-  malware: 'Malware',
-  persistence: 'Persistence',
-  privilegeescalation: 'PrivilegeEscalation',
-  'privilege escalation': 'PrivilegeEscalation',
-  ransomware: 'Ransomware',
-  suspiciousactivity: 'SuspiciousActivity',
-  'suspicious activity': 'SuspiciousActivity',
-  suspicious: 'SuspiciousActivity',
-  unwantedsoftware: 'UnwantedSoftware',
-  'unwanted software': 'UnwantedSoftware',
-}
-
-const DIRECT_CATEGORY_LOOKUP = {
-  collection: 'Collection',
-  commandandcontrol: 'CommandAndControl',
-  credentialaccess: 'CredentialAccess',
-  defenseevasion: 'DefenseEvasion',
-  discovery: 'Discovery',
-  execution: 'Execution',
-  exfiltration: 'Exfiltration',
-  exploit: 'Exploit',
-  initialaccess: 'InitialAccess',
-  lateralmovement: 'LateralMovement',
-  malware: 'Malware',
-  persistence: 'Persistence',
-  privilegeescalation: 'PrivilegeEscalation',
-  ransomware: 'Ransomware',
-  suspiciousactivity: 'SuspiciousActivity',
-  unwantedsoftware: 'UnwantedSoftware',
-}
 
 const FORMULA_PREFIX_CHARACTERS = ['=', '+', '-', '@', '\t', '\r', '\n']
 
@@ -97,20 +51,11 @@ function toCsvValue(value) {
   return sanitizeSpreadsheetCell(String(value))
 }
 
-function escapeCsvValue(value) {
-  const serialized = String(value ?? '')
-  if (!/[",\n\r]/.test(serialized)) {
-    return serialized
-  }
-
-  return `"${serialized.replace(/"/g, '""')}"`
-}
-
 function serializeCsvRows(rows) {
   const lines = [DEFENDER_CSV_HEADERS.join(',')]
 
   for (const row of rows) {
-    lines.push(row.map((value) => escapeCsvValue(value)).join(','))
+    lines.push(row.map((value) => escapeCsvField(value)).join(','))
   }
 
   return `${lines.join('\r\n')}\r\n`
@@ -145,33 +90,7 @@ function bestValue(values) {
 }
 
 function normalizeCategory(rawCategory) {
-  if (rawCategory === null || rawCategory === undefined) {
-    return 'Malware'
-  }
-
-  const normalized = String(rawCategory).trim()
-  if (!normalized) {
-    return 'Malware'
-  }
-
-  const lowered = normalized.toLowerCase()
-  if (DIRECT_CATEGORY_LOOKUP[lowered]) {
-    return DIRECT_CATEGORY_LOOKUP[lowered]
-  }
-
-  const compact = lowered.replace(/_/g, ' ').replace(/-/g, ' ')
-  const aliasKey = compact.replace(/\s+/g, ' ').trim()
-
-  if (CATEGORY_ALIASES[aliasKey]) {
-    return CATEGORY_ALIASES[aliasKey]
-  }
-
-  const collapsed = aliasKey.replace(/\s+/g, '')
-  if (CATEGORY_ALIASES[collapsed]) {
-    return CATEGORY_ALIASES[collapsed]
-  }
-
-  return 'Malware'
+  return resolveCategoryAlias(rawCategory) || 'Malware'
 }
 
 function buildMetadataLookup(iocMetadata) {
