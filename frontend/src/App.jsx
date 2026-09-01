@@ -70,21 +70,15 @@ import {
 import {
   EXPIRATION_EXPORT_BLOCKED_MESSAGE,
   EXPIRATION_MODE,
-  formatCrowdStrikeExpiration,
-  formatDefenderExpirationTime,
   getExpirationBlockedTitle,
-  isExpirationConfigValid,
 } from './services/exportExpiration.js'
-import {
-  formatCrowdStrikeBestPracticeExpiration,
-  formatDefenderBestPracticeExpirationTime,
-} from './services/expirationPolicy.js'
 import {
   SESSION_IDLE_MESSAGE,
   SESSION_IDLE_TITLE,
 } from './services/sessionIdle.js'
 import { useGlobalFileDrop } from './hooks/useGlobalFileDrop.js'
 import { useSessionIdle } from './hooks/useSessionIdle.js'
+import { useExpirationPolicy } from './hooks/useExpirationPolicy.js'
 import './styles/theme.css'
 import './styles/app.css'
 
@@ -150,8 +144,6 @@ function App() {
   const [aboutOpen, setAboutOpen] = useState(false)
   const [isControlPanelVisible, setIsControlPanelVisible] = useState(true)
   const [blockingOverrides, setBlockingOverrides] = useState({})
-  const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)
-  const [expirationDate, setExpirationDate] = useState('')
   const isMountedRef = useRef(true)
   const connectedHideTimerRef = useRef(null)
   const lookbackRefreshInFlightRef = useRef(false)
@@ -173,16 +165,15 @@ function App() {
     lastSuccessfulParseResult,
   })
 
-  const isExpirationValid = isExpirationConfigValid({ mode: expirationMode, date: expirationDate })
-  // Best Practice resolves a per-row expiration from each indicator's IOC type (see
-  // expirationPolicy.js); Never expires / Expires on date keep the existing single-value-for-every-
-  // row behavior via the unchanged platform formatters.
-  const resolveDefenderExpirationTime = expirationMode === EXPIRATION_MODE.BEST_PRACTICE
-    ? (indicator) => formatDefenderBestPracticeExpirationTime(indicator.indicator_type)
-    : formatDefenderExpirationTime({ mode: expirationMode, date: expirationDate })
-  const resolveCrowdStrikeExpiration = expirationMode === EXPIRATION_MODE.BEST_PRACTICE
-    ? (type) => formatCrowdStrikeBestPracticeExpiration(type)
-    : formatCrowdStrikeExpiration({ mode: expirationMode, date: expirationDate })
+  const {
+    expirationMode,
+    expirationDate,
+    setExpirationMode,
+    setExpirationDate,
+    isExpirationValid,
+    resolveDefenderExpirationTime,
+    resolveCrowdStrikeExpiration,
+  } = useExpirationPolicy()
 
   const backendActionsDisabled = shouldDisableBackendActions(backendConnectionState, isProcessingInputs)
   const backendStatusContent = getBackendStatusContent(backendConnectionState)

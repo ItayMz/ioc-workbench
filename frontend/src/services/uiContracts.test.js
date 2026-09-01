@@ -33,6 +33,7 @@ const defenderExportNoticePath = resolve(process.cwd(), 'src/services/defenderEx
 const additionalInvestigationGuidancePath = resolve(process.cwd(), 'src/services/additionalInvestigationGuidance.js')
 const globalFileDropHookPath = resolve(process.cwd(), 'src/hooks/useGlobalFileDrop.js')
 const sessionIdleHookPath = resolve(process.cwd(), 'src/hooks/useSessionIdle.js')
+const expirationPolicyHookPath = resolve(process.cwd(), 'src/hooks/useExpirationPolicy.js')
 
 test('Detected Indicators controls use chip filters and a unified copy action', () => {
   const componentSource = readFileSync(indicatorResultsPath, 'utf8')
@@ -1550,26 +1551,31 @@ test('Expiration does not appear as a QRadar setting - QRadar export/schema are 
   assert.equal(appSource.includes('const qradarExportDisabled = isDefenderExporting || qradarEligibleCount === 0'), true)
 })
 
-test('Expiration is a single shared state: one mode slot and one date slot, not separate Defender/CrowdStrike pairs', () => {
-  const source = readFileSync(appPath, 'utf8')
+test('Expiration is a single shared state: one mode slot and one date slot, owned by useExpirationPolicy', () => {
+  const hookSource = readFileSync(expirationPolicyHookPath, 'utf8')
+  const appSource = readFileSync(appPath, 'utf8')
 
-  assert.equal(source.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)"), true)
-  assert.equal(source.includes("const [expirationDate, setExpirationDate] = useState('')"), true)
+  assert.equal(hookSource.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)"), true)
+  assert.equal(hookSource.includes("const [expirationDate, setExpirationDate] = useState('')"), true)
+  // Exactly one useState call for expiration mode and one for expiration date - not two
+  // independent per-platform pairs.
+  assert.equal((hookSource.match(/useState\(EXPIRATION_MODE\.BEST_PRACTICE\)/g) || []).length, 1)
 
-  // The old per-platform state pairs no longer exist anywhere in App.jsx.
-  assert.equal(source.includes('defenderExpirationMode'), false)
-  assert.equal(source.includes('defenderExpirationDate'), false)
-  assert.equal(source.includes('crowdStrikeExpirationMode'), false)
-  assert.equal(source.includes('crowdStrikeExpirationDate'), false)
-
-  // There is exactly one useState call for expiration mode and one for expiration date.
-  assert.equal((source.match(/useState\(EXPIRATION_MODE\.BEST_PRACTICE\)/g) || []).length, 1)
+  // App.jsx no longer declares this state itself - it consumes the hook, and the old
+  // per-platform state pairs never existed anywhere.
+  assert.equal(appSource.includes("import { useExpirationPolicy } from './hooks/useExpirationPolicy.js'"), true)
+  assert.equal(appSource.includes('useExpirationPolicy()'), true)
+  assert.equal(appSource.includes('useState(EXPIRATION_MODE.BEST_PRACTICE)'), false)
+  assert.equal(appSource.includes('defenderExpirationMode'), false)
+  assert.equal(appSource.includes('defenderExpirationDate'), false)
+  assert.equal(appSource.includes('crowdStrikeExpirationMode'), false)
+  assert.equal(appSource.includes('crowdStrikeExpirationDate'), false)
 })
 
 test('Best Practice is the default expiration mode', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const hookSource = readFileSync(expirationPolicyHookPath, 'utf8')
 
-  assert.equal(source.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)"), true)
+  assert.equal(hookSource.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)"), true)
   assert.equal(EXPIRATION_MODE_OPTIONS[0].value, EXPIRATION_MODE.BEST_PRACTICE)
   assert.equal(EXPIRATION_MODE_OPTIONS[0].label, 'Best Practice')
 })
@@ -1587,15 +1593,20 @@ test('Clear resets shared Expiration mode to Best Practice and clears any manual
 })
 
 test('Best Practice export resolution uses a per-row/per-type resolver from expirationPolicy.js, reusing the platform formatters', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const hookSource = readFileSync(expirationPolicyHookPath, 'utf8')
+  const appSource = readFileSync(appPath, 'utf8')
 
-  assert.equal(source.includes("from './services/expirationPolicy.js'"), true)
-  assert.equal(source.includes('formatCrowdStrikeBestPracticeExpiration'), true)
-  assert.equal(source.includes('formatDefenderBestPracticeExpirationTime'), true)
-  assert.equal(source.includes('const resolveDefenderExpirationTime = expirationMode === EXPIRATION_MODE.BEST_PRACTICE'), true)
-  assert.equal(source.includes('const resolveCrowdStrikeExpiration = expirationMode === EXPIRATION_MODE.BEST_PRACTICE'), true)
-  assert.equal(source.includes('expirationTime: resolveDefenderExpirationTime,'), true)
-  assert.equal(source.includes('expiration: resolveCrowdStrikeExpiration,'), true)
+  assert.equal(hookSource.includes("from '../services/expirationPolicy.js'"), true)
+  assert.equal(hookSource.includes('formatCrowdStrikeBestPracticeExpiration'), true)
+  assert.equal(hookSource.includes('formatDefenderBestPracticeExpirationTime'), true)
+  assert.equal(hookSource.includes('const resolveDefenderExpirationTime = expirationMode === EXPIRATION_MODE.BEST_PRACTICE'), true)
+  assert.equal(hookSource.includes('const resolveCrowdStrikeExpiration = expirationMode === EXPIRATION_MODE.BEST_PRACTICE'), true)
+
+  // App.jsx no longer computes the resolvers itself - it just wires the hook's output through to
+  // the export handlers.
+  assert.equal(appSource.includes("from './services/expirationPolicy.js'"), false)
+  assert.equal(appSource.includes('expirationTime: resolveDefenderExpirationTime,'), true)
+  assert.equal(appSource.includes('expiration: resolveCrowdStrikeExpiration,'), true)
 })
 
 // ==================================================
@@ -1982,11 +1993,14 @@ test('Minimum selectable expiration date is tomorrow, sourced from getMinimumExp
 })
 
 test('An invalid/missing expiration date blocks BOTH Defender and CrowdStrike exports, since they share one validity flag', () => {
+  const hookSource = readFileSync(expirationPolicyHookPath, 'utf8')
   const source = readFileSync(appPath, 'utf8')
 
-  assert.equal(source.includes('const isExpirationValid = isExpirationConfigValid({ mode: expirationMode, date: expirationDate })'), true)
+  assert.equal(hookSource.includes('const isExpirationValid = isExpirationConfigValid({ mode: expirationMode, date: expirationDate })'), true)
   // Exactly one shared validity flag - not two independent ones.
-  assert.equal((source.match(/isExpirationConfigValid\(/g) || []).length, 1)
+  assert.equal((hookSource.match(/isExpirationConfigValid\(/g) || []).length, 1)
+  // App.jsx no longer computes validity itself - it just consumes isExpirationValid from the hook.
+  assert.equal(source.includes('isExpirationConfigValid'), false)
   assert.equal((source.match(/\|\| !isExpirationValid/g) || []).length, 2)
 
   // Defense in depth: the export handlers also refuse to run, not just the disabled attribute.
