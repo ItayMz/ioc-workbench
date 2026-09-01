@@ -1,3 +1,5 @@
+import { resolveCategoryAlias } from './defenderCategories.js'
+
 function normalizeHeader(value) {
   return String(value || '').trim().toLowerCase()
 }
@@ -20,35 +22,6 @@ const CATEGORY_COLUMN_CANDIDATES = [
   'att&ck tactic',
   'mitre tactic',
 ]
-
-const CATEGORY_ALIASES = {
-  collection: 'Collection',
-  commandandcontrol: 'CommandAndControl',
-  'command and control': 'CommandAndControl',
-  c2: 'CommandAndControl',
-  credentialaccess: 'CredentialAccess',
-  'credential access': 'CredentialAccess',
-  defenseevasion: 'DefenseEvasion',
-  'defense evasion': 'DefenseEvasion',
-  discovery: 'Discovery',
-  execution: 'Execution',
-  exfiltration: 'Exfiltration',
-  exploit: 'Exploit',
-  initialaccess: 'InitialAccess',
-  'initial access': 'InitialAccess',
-  lateralmovement: 'LateralMovement',
-  'lateral movement': 'LateralMovement',
-  malware: 'Malware',
-  persistence: 'Persistence',
-  privilegeescalation: 'PrivilegeEscalation',
-  'privilege escalation': 'PrivilegeEscalation',
-  ransomware: 'Ransomware',
-  suspicious: 'SuspiciousActivity',
-  suspiciousactivity: 'SuspiciousActivity',
-  'suspicious activity': 'SuspiciousActivity',
-  unwantedsoftware: 'UnwantedSoftware',
-  'unwanted software': 'UnwantedSoftware',
-}
 
 function splitCsvRows(text) {
   const rows = []
@@ -138,25 +111,7 @@ function selectCategoryColumn(headers) {
 }
 
 function normalizeCategory(value) {
-  const normalized = String(value || '').trim().toLowerCase()
-  if (!normalized) {
-    return null
-  }
-
-  if (CATEGORY_ALIASES[normalized]) {
-    return CATEGORY_ALIASES[normalized]
-  }
-
-  const compact = normalized.replace(/[_-]/g, ' ').replace(/\s+/g, ' ').trim()
-  if (CATEGORY_ALIASES[compact]) {
-    return CATEGORY_ALIASES[compact]
-  }
-
-  if (CATEGORY_ALIASES[compact.replace(/\s+/g, '')]) {
-    return CATEGORY_ALIASES[compact.replace(/\s+/g, '')]
-  }
-
-  return null
+  return resolveCategoryAlias(value)
 }
 
 function findValueColumnIndex(headers) {

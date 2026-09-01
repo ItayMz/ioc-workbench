@@ -1,5 +1,6 @@
 import { downloadCsvContent } from './downloadFile.js'
 import { compareExportRowsByTypeThenValue } from './exportRowSorting.js'
+import { escapeCsvField } from './csvEncoding.js'
 
 export const CROWDSTRIKE_BLOCKING_CSV_COLUMNS = [
   'type',
@@ -80,18 +81,9 @@ function sanitizeUserCsvField(value) {
   return /^\s*[=+\-@]/.test(raw) ? `'${raw}` : raw
 }
 
-function csvEscape(value) {
-  const serialized = String(value ?? '')
-  if (!/[",\n\r]/.test(serialized)) {
-    return serialized
-  }
-
-  return `"${serialized.replace(/"/g, '""')}"`
-}
-
 function buildCsv(rows) {
   const header = CROWDSTRIKE_BLOCKING_CSV_COLUMNS.join(',')
-  const body = rows.map((row) => CROWDSTRIKE_BLOCKING_CSV_COLUMNS.map((column) => csvEscape(row[column])).join(','))
+  const body = rows.map((row) => CROWDSTRIKE_BLOCKING_CSV_COLUMNS.map((column) => escapeCsvField(row[column])).join(','))
 
   return [header, ...body].join('\n')
 }
