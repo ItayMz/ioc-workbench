@@ -31,6 +31,7 @@ const expirationPolicyPath = resolve(process.cwd(), 'src/services/expirationPoli
 const sessionIdlePath = resolve(process.cwd(), 'src/services/sessionIdle.js')
 const defenderExportNoticePath = resolve(process.cwd(), 'src/services/defenderExportNotice.js')
 const additionalInvestigationGuidancePath = resolve(process.cwd(), 'src/services/additionalInvestigationGuidance.js')
+const globalFileDropHookPath = resolve(process.cwd(), 'src/hooks/useGlobalFileDrop.js')
 
 test('Detected Indicators controls use chip filters and a unified copy action', () => {
   const componentSource = readFileSync(indicatorResultsPath, 'utf8')
@@ -270,23 +271,37 @@ test('Floating export bar component renders workflow-specific actions and keyboa
   assert.equal(source.includes('type="button"'), true)
 })
 
-test('App supports global file drag-and-drop overlay with drag counter and file-only filtering', () => {
+test('App wires up global file drag-and-drop via the useGlobalFileDrop hook', () => {
   const source = readFileSync(appPath, 'utf8')
 
-  assert.equal(source.includes('function hasFilesInDataTransfer(dataTransfer)'), true)
-  assert.equal(source.includes("Array.from(dataTransfer.types || []).includes('Files')"), true)
-  assert.equal(source.includes('const [isGlobalFileDragActive, setIsGlobalFileDragActive] = useState(false)'), true)
-  assert.equal(source.includes('const globalFileDragDepthRef = useRef(0)'), true)
-  assert.equal(source.includes('globalFileDragDepthRef.current += 1'), true)
-  assert.equal(source.includes('globalFileDragDepthRef.current = Math.max(0, globalFileDragDepthRef.current - 1)'), true)
-  assert.equal(source.includes("window.addEventListener('dragenter', handleWindowDragEnter, true)"), true)
-  assert.equal(source.includes("window.addEventListener('dragover', handleWindowDragOver, true)"), true)
-  assert.equal(source.includes("window.addEventListener('dragleave', handleWindowDragLeave, true)"), true)
-  assert.equal(source.includes("window.addEventListener('drop', handleWindowDrop, true)"), true)
-  assert.equal(source.includes('event.preventDefault()'), true)
-  assert.equal(source.includes('await handleUpload(files)'), true)
+  assert.equal(source.includes("import { useGlobalFileDrop } from './hooks/useGlobalFileDrop.js'"), true)
+  assert.equal(source.includes('const isGlobalFileDragActive = useGlobalFileDrop(handleUpload)'), true)
   assert.equal(source.includes('className="global-file-drop-overlay"'), true)
   assert.equal(source.includes('DROP FILES ANYWHERE'), true)
+
+  // The extraction should have actually moved the implementation out, not just added a
+  // wrapper - App.jsx must no longer contain the raw drag/drop event-handling logic itself.
+  assert.equal(source.includes('function hasFilesInDataTransfer'), false)
+  assert.equal(source.includes("window.addEventListener('dragenter'"), false)
+})
+
+test('useGlobalFileDrop hook implements drag counter, file-only filtering, and hands off dropped files', () => {
+  const source = readFileSync(globalFileDropHookPath, 'utf8')
+
+  assert.equal(source.includes('export function hasFilesInDataTransfer(dataTransfer)'), true)
+  assert.equal(source.includes("Array.from(dataTransfer.types || []).includes('Files')"), true)
+  assert.equal(source.includes('export function useGlobalFileDrop(onFilesDropped)'), true)
+  assert.equal(source.includes('const [isActive, setIsActive] = useState(false)'), true)
+  assert.equal(source.includes('const dragDepthRef = useRef(0)'), true)
+  assert.equal(source.includes('dragDepthRef.current += 1'), true)
+  assert.equal(source.includes('dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)'), true)
+  assert.equal(source.includes("window.addEventListener('dragenter', handleDragEnter, true)"), true)
+  assert.equal(source.includes("window.addEventListener('dragover', handleDragOver, true)"), true)
+  assert.equal(source.includes("window.addEventListener('dragleave', handleDragLeave, true)"), true)
+  assert.equal(source.includes("window.addEventListener('drop', handleDrop, true)"), true)
+  assert.equal(source.includes('event.preventDefault()'), true)
+  assert.equal(source.includes('await onFilesDropped(files)'), true)
+  assert.equal(source.includes('return isActive'), true)
 })
 
 test('Global drop overlay styles are full-page, dark, and readable with reduced-motion support', () => {

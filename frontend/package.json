@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "node --test src/services/*.test.js",
+    "test": "node --test src/services/*.test.js src/hooks/*.test.js",
     "test:e2e": "playwright test",
     "build": "vite build",
     "lint": "oxlint",

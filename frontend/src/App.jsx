@@ -85,6 +85,7 @@ import {
   SESSION_IDLE_MESSAGE,
   SESSION_IDLE_TITLE,
 } from './services/sessionIdle.js'
+import { useGlobalFileDrop } from './hooks/useGlobalFileDrop.js'
 import './styles/theme.css'
 import './styles/app.css'
 
@@ -93,18 +94,6 @@ const EXPORT_BANNER_HIDE_MS = 6500
 const EXPORT_BANNER_FADE_MS = 220
 const WORKFLOW_TRANSITION_MS = 210
 const TOTAL_UPLOAD_SIZE_LIMIT_BYTES = 25 * 1024 * 1024
-
-function hasFilesInDataTransfer(dataTransfer) {
-  if (!dataTransfer) {
-    return false
-  }
-
-  if (dataTransfer.files && dataTransfer.files.length > 0) {
-    return true
-  }
-
-  return Array.from(dataTransfer.types || []).includes('Files')
-}
 
 function getValidDetectedCount(parseData) {
   if (typeof parseData?.valid_count === 'number') {
@@ -160,7 +149,6 @@ function App() {
   const [displayedWorkflowMode, setDisplayedWorkflowMode] = useState(WORKFLOW_MODE.DEFENDER)
   const [workflowTransitionPhase, setWorkflowTransitionPhase] = useState('in')
   const [aboutOpen, setAboutOpen] = useState(false)
-  const [isGlobalFileDragActive, setIsGlobalFileDragActive] = useState(false)
   const [isControlPanelVisible, setIsControlPanelVisible] = useState(true)
   const [blockingOverrides, setBlockingOverrides] = useState({})
   const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)
@@ -175,7 +163,6 @@ function App() {
   const exportBannerFadeTimerRef = useRef(null)
   const workflowTransitionTimerRef = useRef(null)
   const openFilePickerRef = useRef(null)
-  const globalFileDragDepthRef = useRef(0)
   const controlPanelRef = useRef(null)
   const scrollToFlaggedInfrastructureRef = useRef(null)
 
@@ -904,87 +891,7 @@ function App() {
     })
   }, [parseResult?.indicators])
 
-  useEffect(() => {
-    const resetGlobalFileDrag = () => {
-      globalFileDragDepthRef.current = 0
-      setIsGlobalFileDragActive(false)
-    }
-
-    const handleWindowDragEnter = (event) => {
-      if (!hasFilesInDataTransfer(event.dataTransfer)) {
-        return
-      }
-
-      event.preventDefault()
-      globalFileDragDepthRef.current += 1
-      setIsGlobalFileDragActive(true)
-    }
-
-    const handleWindowDragOver = (event) => {
-      if (!hasFilesInDataTransfer(event.dataTransfer)) {
-        return
-      }
-
-      event.preventDefault()
-      event.dataTransfer.dropEffect = 'copy'
-
-      if (!isGlobalFileDragActive) {
-        setIsGlobalFileDragActive(true)
-      }
-    }
-
-    const handleWindowDragLeave = (event) => {
-      if (!hasFilesInDataTransfer(event.dataTransfer)) {
-        return
-      }
-
-      event.preventDefault()
-      globalFileDragDepthRef.current = Math.max(0, globalFileDragDepthRef.current - 1)
-
-      const leftWindow = event.clientX <= 0
-        || event.clientY <= 0
-        || event.clientX >= window.innerWidth
-        || event.clientY >= window.innerHeight
-
-      if (globalFileDragDepthRef.current === 0 || leftWindow) {
-        resetGlobalFileDrag()
-      }
-    }
-
-    const handleWindowDrop = async (event) => {
-      if (!hasFilesInDataTransfer(event.dataTransfer)) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-      const files = Array.from(event.dataTransfer?.files || [])
-
-      resetGlobalFileDrag()
-
-      if (files.length) {
-        await handleUpload(files)
-      }
-    }
-
-    const handleWindowBlur = () => {
-      resetGlobalFileDrag()
-    }
-
-    window.addEventListener('dragenter', handleWindowDragEnter, true)
-    window.addEventListener('dragover', handleWindowDragOver, true)
-    window.addEventListener('dragleave', handleWindowDragLeave, true)
-    window.addEventListener('drop', handleWindowDrop, true)
-    window.addEventListener('blur', handleWindowBlur)
-
-    return () => {
-      window.removeEventListener('dragenter', handleWindowDragEnter, true)
-      window.removeEventListener('dragover', handleWindowDragOver, true)
-      window.removeEventListener('dragleave', handleWindowDragLeave, true)
-      window.removeEventListener('drop', handleWindowDrop, true)
-      window.removeEventListener('blur', handleWindowBlur)
-    }
-  }, [handleUpload, isGlobalFileDragActive])
+  const isGlobalFileDragActive = useGlobalFileDrop(handleUpload)
 
   useEffect(() => {
     const clearIdleTimer = () => {
