@@ -80,12 +80,11 @@ import {
   formatDefenderBestPracticeExpirationTime,
 } from './services/expirationPolicy.js'
 import {
-  INACTIVITY_TIMEOUT_MS,
-  SESSION_ACTIVITY_EVENT_NAMES,
   SESSION_IDLE_MESSAGE,
   SESSION_IDLE_TITLE,
 } from './services/sessionIdle.js'
 import { useGlobalFileDrop } from './hooks/useGlobalFileDrop.js'
+import { useSessionIdle } from './hooks/useSessionIdle.js'
 import './styles/theme.css'
 import './styles/app.css'
 
@@ -153,9 +152,7 @@ function App() {
   const [blockingOverrides, setBlockingOverrides] = useState({})
   const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)
   const [expirationDate, setExpirationDate] = useState('')
-  const [isSessionIdle, setIsSessionIdle] = useState(false)
   const isMountedRef = useRef(true)
-  const idleTimerRef = useRef(null)
   const connectedHideTimerRef = useRef(null)
   const lookbackRefreshInFlightRef = useRef(false)
   const toastHideTimerRef = useRef(null)
@@ -893,41 +890,7 @@ function App() {
 
   const isGlobalFileDragActive = useGlobalFileDrop(handleUpload)
 
-  useEffect(() => {
-    const clearIdleTimer = () => {
-      if (idleTimerRef.current) {
-        clearTimeout(idleTimerRef.current)
-        idleTimerRef.current = null
-      }
-    }
-
-    const scheduleIdleTimer = () => {
-      clearIdleTimer()
-      idleTimerRef.current = setTimeout(() => {
-        setIsSessionIdle(true)
-      }, INACTIVITY_TIMEOUT_MS)
-    }
-
-    // A single centralized activity handler for the whole app - never calls preventDefault or
-    // stopPropagation, never touches the backend, and only ever schedules a local timer.
-    const handleSessionActivity = () => {
-      setIsSessionIdle((current) => (current ? false : current))
-      scheduleIdleTimer()
-    }
-
-    scheduleIdleTimer()
-
-    SESSION_ACTIVITY_EVENT_NAMES.forEach((eventName) => {
-      window.addEventListener(eventName, handleSessionActivity, { passive: true })
-    })
-
-    return () => {
-      clearIdleTimer()
-      SESSION_ACTIVITY_EVENT_NAMES.forEach((eventName) => {
-        window.removeEventListener(eventName, handleSessionActivity)
-      })
-    }
-  }, [])
+  const isSessionIdle = useSessionIdle()
 
   return (
     <div className={`app-shell${shouldReserveFloatingExportSpace ? ' app-shell-with-floating-export' : ''}`}>

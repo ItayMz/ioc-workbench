@@ -32,6 +32,7 @@ const sessionIdlePath = resolve(process.cwd(), 'src/services/sessionIdle.js')
 const defenderExportNoticePath = resolve(process.cwd(), 'src/services/defenderExportNotice.js')
 const additionalInvestigationGuidancePath = resolve(process.cwd(), 'src/services/additionalInvestigationGuidance.js')
 const globalFileDropHookPath = resolve(process.cwd(), 'src/hooks/useGlobalFileDrop.js')
+const sessionIdleHookPath = resolve(process.cwd(), 'src/hooks/useSessionIdle.js')
 
 test('Detected Indicators controls use chip filters and a unified copy action', () => {
   const componentSource = readFileSync(indicatorResultsPath, 'utf8')
@@ -2020,17 +2021,22 @@ test('Changing expiration does not require re-analysis - it is absent from the p
 // Inactivity / Session idle
 // ==================================================
 
-test('Inactivity timeout is exactly 15 minutes and App.jsx uses the shared constant (not a local literal)', () => {
+test('Inactivity timeout is exactly 15 minutes and useSessionIdle uses the shared constant (not a local literal)', () => {
   const sessionIdleSource = readFileSync(sessionIdlePath, 'utf8')
+  const hookSource = readFileSync(sessionIdleHookPath, 'utf8')
   const appSource = readFileSync(appPath, 'utf8')
 
   assert.equal(sessionIdleSource.includes('export const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000'), true)
-  assert.equal(appSource.includes('}, INACTIVITY_TIMEOUT_MS)'), true)
-  assert.equal(appSource.includes('900000'), false)
+  assert.equal(hookSource.includes('}, INACTIVITY_TIMEOUT_MS)'), true)
+  assert.equal(hookSource.includes('900000'), false)
+
+  // App.jsx no longer contains this timer logic at all - only the hook call.
+  assert.equal(appSource.includes('const isSessionIdle = useSessionIdle()'), true)
+  assert.equal(appSource.includes('INACTIVITY_TIMEOUT_MS'), false)
 })
 
 test('Session idle defaults to false and is not shown during normal activity', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const source = readFileSync(sessionIdleHookPath, 'utf8')
 
   assert.equal(source.includes("const [isSessionIdle, setIsSessionIdle] = useState(false)"), true)
 })
@@ -2061,7 +2067,7 @@ test('Session idle copy never claims the backend is disconnected/offline/unavail
 })
 
 test('Meaningful activity clears Session idle and reschedules the inactivity timer in one centralized handler', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const source = readFileSync(sessionIdleHookPath, 'utf8')
 
   const handlerStart = source.indexOf('const handleSessionActivity = () => {')
   const handlerEnd = source.indexOf('}', source.indexOf('scheduleIdleTimer()', handlerStart)) + 1
@@ -2077,22 +2083,17 @@ test('Meaningful activity clears Session idle and reschedules the inactivity tim
 })
 
 test('Reaching the inactivity threshold makes zero backend calls - no health check, fetch, or polling', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const source = readFileSync(sessionIdleHookPath, 'utf8')
 
-  const effectStart = source.indexOf('useEffect(() => {\r\n    const clearIdleTimer = () => {')
-  const fallbackEffectStart = effectStart === -1 ? source.indexOf('const clearIdleTimer = () => {') : effectStart
-  const effectEnd = source.indexOf('}, [])', fallbackEffectStart) + '}, [])'.length
-  assert.notEqual(fallbackEffectStart, -1)
-  const effectBody = source.slice(fallbackEffectStart, effectEnd)
+  assert.equal(source.includes('checkBackendHealth'), false)
+  assert.equal(source.includes('fetch('), false)
+  assert.equal(source.includes('runHealthCheck'), false)
+  assert.equal(source.includes('parseIocsWithMetadata'), false)
+  assert.equal(source.includes('setInterval'), false)
 
-  assert.equal(effectBody.includes('checkBackendHealth'), false)
-  assert.equal(effectBody.includes('fetch('), false)
-  assert.equal(effectBody.includes('runHealthCheck'), false)
-  assert.equal(effectBody.includes('parseIocsWithMetadata'), false)
-  assert.equal(effectBody.includes('setInterval'), false)
-
-  // No setInterval-based polling exists anywhere in the whole file (session-wide guarantee).
-  assert.equal(source.includes('setInterval('), false)
+  // No setInterval-based polling exists anywhere in App.jsx either (session-wide guarantee).
+  const appSource = readFileSync(appPath, 'utf8')
+  assert.equal(appSource.includes('setInterval('), false)
 })
 
 test('Actual backend connectivity failure takes precedence - Session idle never renders unless backend is CONNECTED', () => {
@@ -2121,7 +2122,7 @@ test('Existing Refresh page recovery and backend-status behavior are unaffected 
 })
 
 test('Idle timer and activity listeners are symmetrically cleaned up on unmount', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const source = readFileSync(sessionIdleHookPath, 'utf8')
 
   const effectStart = source.indexOf('const clearIdleTimer = () => {')
   const effectEnd = source.indexOf('}, [])', effectStart) + '}, [])'.length
@@ -2139,7 +2140,7 @@ test('Idle timer and activity listeners are symmetrically cleaned up on unmount'
 })
 
 test('Activity tracking never calls preventDefault/stopPropagation and listens passively', () => {
-  const source = readFileSync(appPath, 'utf8')
+  const source = readFileSync(sessionIdleHookPath, 'utf8')
 
   const handlerStart = source.indexOf('const handleSessionActivity = () => {')
   const handlerEnd = source.indexOf('}', source.indexOf('scheduleIdleTimer()', handlerStart)) + 1
@@ -2150,12 +2151,13 @@ test('Activity tracking never calls preventDefault/stopPropagation and listens p
   assert.equal(source.includes("{ passive: true })"), true)
 })
 
-test('Activity tracking is a separate effect from the global Escape handler and does not alter Escape safety', () => {
-  const source = readFileSync(appPath, 'utf8')
+test('Activity tracking now lives in its own hook file, entirely separate from the global Escape handler in App.jsx', () => {
+  const appSource = readFileSync(appPath, 'utf8')
+  const hookSource = readFileSync(sessionIdleHookPath, 'utf8')
 
-  const escapeEffectStart = source.indexOf("if (event.key === 'Escape') {")
-  const escapeEffectEnd = source.indexOf('if (event.ctrlKey && event.shiftKey', escapeEffectStart)
-  const escapeBlock = source.slice(escapeEffectStart, escapeEffectEnd)
+  const escapeEffectStart = appSource.indexOf("if (event.key === 'Escape') {")
+  const escapeEffectEnd = appSource.indexOf('if (event.ctrlKey && event.shiftKey', escapeEffectStart)
+  const escapeBlock = appSource.slice(escapeEffectStart, escapeEffectEnd)
 
   // The Escape block is untouched: editable-target guard still short-circuits before Clear,
   // still never blurs, and still never calls preventDefault ahead of the guard.
@@ -2163,15 +2165,11 @@ test('Activity tracking is a separate effect from the global Escape handler and 
   assert.equal(escapeBlock.includes("targetTagName === 'TEXTAREA'"), true)
   assert.equal(escapeBlock.includes('event.target?.isContentEditable'), true)
   assert.equal(escapeBlock.includes('.blur()'), false)
-  assert.equal(escapeBlock.includes('handleSessionActivity'), false)
-  assert.equal(escapeBlock.includes('SESSION_ACTIVITY_EVENT_NAMES'), false)
 
-  // The inactivity effect is registered as its own, separate useEffect (mount-once deps).
-  const inactivityEffectIndex = source.indexOf('const clearIdleTimer = () => {')
-  const escapeUseEffectIndex = source.lastIndexOf('useEffect(() => {', escapeEffectStart)
-  const inactivityUseEffectIndex = source.lastIndexOf('useEffect(() => {', inactivityEffectIndex)
-  assert.notEqual(escapeUseEffectIndex, -1)
-  assert.notEqual(inactivityUseEffectIndex, -1)
-  assert.notEqual(escapeUseEffectIndex, inactivityUseEffectIndex)
+  // Not just a different effect within App.jsx - the inactivity-tracking logic doesn't exist
+  // in App.jsx at all any more (stronger separation than before the extraction).
+  assert.equal(appSource.includes('handleSessionActivity'), false)
+  assert.equal(appSource.includes('SESSION_ACTIVITY_EVENT_NAMES'), false)
+  assert.equal(hookSource.includes('handleSessionActivity'), true)
 })
 
