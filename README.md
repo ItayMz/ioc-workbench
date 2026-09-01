@@ -186,21 +186,36 @@ Examples:
 ```text
 ioc-workbench/
 │
+├── .github/
+│   └── workflows/
+│       ├── ci.yml
+│       ├── e2e.yml
+│       └── infrastructure-guard-freshness.yml
+│
 ├── backend/
 │   ├── app/
 │   │   ├── exporters/
 │   │   ├── models/
 │   │   ├── routes/
 │   │   ├── services/
+│   │   │   └── infrastructure/
+│   │   │       ├── data/            # provider snapshot JSON files
+│   │   │       └── freshness.py
 │   │   └── main.py
+│   ├── scripts/
+│   │   ├── check_snapshot_freshness.py
+│   │   └── refresh_infrastructure_snapshots.py
 │   └── tests/
 │
 ├── frontend/
+│   ├── e2e/
+│   │   └── smoke.spec.js
 │   ├── src/
 │   │   ├── components/
 │   │   ├── services/
 │   │   └── styles/
 │   ├── public/
+│   ├── playwright.config.js
 │   └── package.json
 │
 ├── docs/
@@ -261,6 +276,7 @@ npm run dev
 ### Backend
 
 ```bash
+cd backend
 pytest
 ```
 
@@ -270,8 +286,109 @@ pytest
 cd frontend
 
 npm test
+npm run lint
 npm run build
 ```
+
+### End-to-End (Playwright)
+
+A small smoke suite covers the core analyst workflow (paste IOCs, analyze, switch between
+Defender/CrowdStrike, confirm the Best Practice expiration helper, clear) in a real Chromium
+browser against the real backend. See `frontend/e2e/smoke.spec.js`.
+
+```bash
+cd frontend
+
+# One command - starts the backend and frontend dev servers automatically if they aren't
+# already running (see playwright.config.js), runs the suite, and shuts them down.
+npm run test:e2e
+```
+
+The first run downloads a Chromium binary if it isn't already installed:
+
+```bash
+npx playwright install chromium
+```
+
+If you already have the backend and/or frontend running locally, `test:e2e` reuses them
+instead of starting duplicates - no need to stop anything first.
+
+---
+
+# Continuous Integration
+
+Three independent GitHub Actions workflows live in `.github/workflows/`:
+
+| Workflow | File | Trigger | What it does |
+|---|---|---|---|
+| CI | `ci.yml` | push, pull_request | `frontend` job: `npm ci`, unit tests, lint, production build. `backend` job: install dependencies, run the full pytest suite. Runs as two independent jobs so a frontend-only or backend-only change gets a fast, isolated signal. |
+| E2E | `e2e.yml` | push, pull_request | Installs both the Python and Node toolchains plus a headless Chromium browser, then runs the Playwright smoke suite (`frontend/e2e/smoke.spec.js`) against real backend + frontend dev servers. Kept as its own workflow (not merged into `ci.yml`) since it carries more setup surface (two language toolchains, a downloaded browser) than the fast unit-test signal should depend on - if it ever proves flaky it can be adjusted independently. The HTML report is uploaded as a build artifact on every run (pass or fail). |
+| Infrastructure Guard Snapshot Freshness | `infrastructure-guard-freshness.yml` | weekly schedule (Mondays) + manual dispatch | See below. |
+
+---
+
+# Infrastructure Guard Snapshot Freshness
+
+Infrastructure Guard (`backend/app/services/infrastructure/`) flags IOCs that are actually
+shared CDN/DNS/cloud infrastructure rather than dedicated malicious infrastructure, using
+committed provider snapshot files (`backend/app/services/infrastructure/data/*.json`), each
+carrying a `fetched_at` timestamp. Provider IP ranges change over time, so these snapshots need
+periodic attention.
+
+### Checking freshness
+
+```bash
+cd backend
+python scripts/check_snapshot_freshness.py
+```
+
+Read-only - never modifies data, safe to run at any time. Reports each provider's snapshot age
+and exits non-zero if any snapshot is stale (default threshold: **90 days**, chosen because
+CDN/cloud provider ranges change but not rapidly - still centrally configurable via the
+`INFRA_GUARD_MAX_SNAPSHOT_AGE_DAYS` environment variable, or `max_age_days` when calling the
+underlying `check_snapshot_file`/`check_all_snapshots` functions in
+`app/services/infrastructure/freshness.py`) or if any snapshot file is malformed/unreadable.
+
+This check also runs automatically every Monday (and can be triggered manually) via the
+`infrastructure-guard-freshness.yml` workflow, which fails the run visibly if anything is still
+stale after attempting an automated refresh.
+
+### Refreshing snapshots
+
+Of the 8 providers, exactly **4 have a real machine-readable public source** and can be
+refreshed automatically; the other 4 have only human-readable documentation as their source and
+must be updated by hand.
+
+| Provider | Automated? | Source |
+|---|---|---|
+| Cloudflare | Yes | `cloudflare.com/ips-v4`, `cloudflare.com/ips-v6` (plain text) |
+| AWS CloudFront | Yes | `ip-ranges.amazonaws.com/ip-ranges.json`, filtered to `service=CLOUDFRONT` |
+| Fastly | Yes | `api.fastly.com/public-ip-list` (JSON) |
+| GitHub Pages | Yes | `api.github.com/meta` (`pages` key) |
+| Google Public DNS | Manual | documentation page, not an API - addresses are fixed and well-known |
+| Microsoft (Bing) | Manual | a single documented support answer, not an API |
+| OpenDNS | Manual | documentation page, not an API |
+| Quad9 | Manual | documentation page, not an API |
+
+```bash
+cd backend
+
+# Refresh all 4 automated providers
+python scripts/refresh_infrastructure_snapshots.py
+
+# Refresh just one, or preview without writing
+python scripts/refresh_infrastructure_snapshots.py --provider cloudflare
+python scripts/refresh_infrastructure_snapshots.py --dry-run
+```
+
+The script never trusts an HTTP 200 alone: every downloaded payload is structurally validated
+(expected fields present, at least one CIDR, every CIDR actually parses) before anything is
+written, writes are atomic (temp file + rename), and a validation failure always leaves the
+existing committed file untouched. It never runs automatically as part of the application
+itself - only when you or the scheduled CI workflow invoke it explicitly.
+
+To update one of the 4 manual-only providers, edit its JSON file directly (see the existing
+files for the exact schema) and update `fetched_at` to the current UTC time.
 
 ---
 
