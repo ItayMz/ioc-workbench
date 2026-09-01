@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { EXPIRATION_MODE, EXPIRATION_MODE_OPTIONS } from './exportExpiration.js'
 
 const indicatorResultsPath = resolve(process.cwd(), 'src/components/IndicatorResults.jsx')
 const kqlCardsPath = resolve(process.cwd(), 'src/components/KqlCards.jsx')
@@ -26,7 +27,10 @@ const crowdstrikeBlockingExportPath = resolve(process.cwd(), 'src/services/crowd
 const qradarExportPath = resolve(process.cwd(), 'src/services/qradarExport.js')
 const infrastructureGuardPath = resolve(process.cwd(), 'src/services/infrastructureGuard.js')
 const exportExpirationPath = resolve(process.cwd(), 'src/services/exportExpiration.js')
+const expirationPolicyPath = resolve(process.cwd(), 'src/services/expirationPolicy.js')
 const sessionIdlePath = resolve(process.cwd(), 'src/services/sessionIdle.js')
+const defenderExportNoticePath = resolve(process.cwd(), 'src/services/defenderExportNotice.js')
+const additionalInvestigationGuidancePath = resolve(process.cwd(), 'src/services/additionalInvestigationGuidance.js')
 
 test('Detected Indicators controls use chip filters and a unified copy action', () => {
   const componentSource = readFileSync(indicatorResultsPath, 'utf8')
@@ -1416,7 +1420,7 @@ test('Expiration control appears inside Defender Export Settings, gated the same
   assert.notEqual(defenderExpirationGateIndex, -1)
   assert.ok(defaultCategoryIndex < defenderExpirationLabelIndex, 'Expiration must render after Default Category')
   assert.ok(defenderExpirationLabelIndex < crowdStrikeBranchIndex, 'Defender Expiration must stay inside the Defender-only branch')
-  assert.equal(source.includes('<label className="field-label" htmlFor="defenderExpirationMode">Expiration</label>'), true)
+  assert.equal(source.includes('<label className="field-label setting-row-label" htmlFor="defenderExpirationMode">Expiration</label>'), true)
 })
 
 test('Expiration control appears inside CrowdStrike Export Settings, alongside Severity/Description', () => {
@@ -1432,7 +1436,7 @@ test('Expiration control appears inside CrowdStrike Export Settings, alongside S
   assert.ok(crowdStrikeBranchIndex < crowdStrikeExpirationLabelIndex, 'Expiration must be inside the CrowdStrike-only branch')
   assert.ok(crowdStrikeExpirationLabelIndex < descriptionIndex, 'Expiration must render before Description (new order)')
   assert.ok(descriptionIndex < domainToggleIndex, 'Description must render before the domain-export toggle')
-  assert.equal(source.includes('<label className="field-label" htmlFor="crowdstrikeExpirationMode">Expiration</label>'), true)
+  assert.equal(source.includes('<label className="field-label setting-row-label" htmlFor="crowdstrikeExpirationMode">Expiration</label>'), true)
 })
 
 test('CrowdStrike control order is exactly Severity -> Expiration -> Description', () => {
@@ -1533,7 +1537,7 @@ test('Expiration does not appear as a QRadar setting - QRadar export/schema are 
 test('Expiration is a single shared state: one mode slot and one date slot, not separate Defender/CrowdStrike pairs', () => {
   const source = readFileSync(appPath, 'utf8')
 
-  assert.equal(source.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.NEVER)"), true)
+  assert.equal(source.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)"), true)
   assert.equal(source.includes("const [expirationDate, setExpirationDate] = useState('')"), true)
 
   // The old per-platform state pairs no longer exist anywhere in App.jsx.
@@ -1543,7 +1547,326 @@ test('Expiration is a single shared state: one mode slot and one date slot, not 
   assert.equal(source.includes('crowdStrikeExpirationDate'), false)
 
   // There is exactly one useState call for expiration mode and one for expiration date.
-  assert.equal((source.match(/useState\(EXPIRATION_MODE\.NEVER\)/g) || []).length, 1)
+  assert.equal((source.match(/useState\(EXPIRATION_MODE\.BEST_PRACTICE\)/g) || []).length, 1)
+})
+
+test('Best Practice is the default expiration mode', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes("const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)"), true)
+  assert.equal(EXPIRATION_MODE_OPTIONS[0].value, EXPIRATION_MODE.BEST_PRACTICE)
+  assert.equal(EXPIRATION_MODE_OPTIONS[0].label, 'Best Practice')
+})
+
+test('Clear resets shared Expiration mode to Best Practice and clears any manually selected date', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const clearStart = source.indexOf('const handleClear = () => {')
+  const clearEnd = source.indexOf('\n  }', clearStart)
+  assert.notEqual(clearStart, -1)
+  const clearBody = source.slice(clearStart, clearEnd)
+
+  assert.equal(clearBody.includes('setExpirationMode(EXPIRATION_MODE.BEST_PRACTICE)'), true)
+  assert.equal(clearBody.includes("setExpirationDate('')"), true)
+})
+
+test('Best Practice export resolution uses a per-row/per-type resolver from expirationPolicy.js, reusing the platform formatters', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  assert.equal(source.includes("from './services/expirationPolicy.js'"), true)
+  assert.equal(source.includes('formatCrowdStrikeBestPracticeExpiration'), true)
+  assert.equal(source.includes('formatDefenderBestPracticeExpirationTime'), true)
+  assert.equal(source.includes('const resolveDefenderExpirationTime = expirationMode === EXPIRATION_MODE.BEST_PRACTICE'), true)
+  assert.equal(source.includes('const resolveCrowdStrikeExpiration = expirationMode === EXPIRATION_MODE.BEST_PRACTICE'), true)
+  assert.equal(source.includes('expirationTime: resolveDefenderExpirationTime,'), true)
+  assert.equal(source.includes('expiration: resolveCrowdStrikeExpiration,'), true)
+})
+
+// ==================================================
+// Best Practice helper text (UX refinement 1)
+// ==================================================
+
+test('BEST_PRACTICE_EXPIRATION_HELPER_TEXT exists with the exact required copy (no redundant "Best Practice" repetition)', () => {
+  const source = readFileSync(exportExpirationPath, 'utf8')
+
+  assert.equal(
+    source.includes("export const BEST_PRACTICE_EXPIRATION_HELPER_TEXT = 'Automatically applies the recommended expiration based on IOC type.'"),
+    true,
+  )
+  // The selected value directly above the helper already says "Best Practice" - the helper copy
+  // itself must not repeat that phrase.
+  assert.equal(source.includes('Best Practice automatically applies'), false)
+})
+
+test('Compact Export Settings labels (Campaign name, Default Category, Expiration, Severity) share one consistent label-column class in both workflows', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  assert.equal(source.includes('<label className="field-label setting-row-label" htmlFor="campaignNameInput">'), true)
+  assert.equal(source.includes('<label className="field-label setting-row-label" htmlFor="defaultCategorySelect">'), true)
+  assert.equal(source.includes('<label className="field-label setting-row-label" htmlFor="defenderExpirationMode">'), true)
+  assert.equal(source.includes('<label className="field-label setting-row-label" htmlFor="crowdstrikeSeverity">'), true)
+  assert.equal(source.includes('<label className="field-label setting-row-label" htmlFor="crowdstrikeExpirationMode">'), true)
+
+  // Description and the Include-domains toggle intentionally do NOT join this aligned column -
+  // Description stays a full vertical setting, and the toggle uses its own space-between header.
+  assert.equal(source.includes('<label className="field-label setting-row-label" htmlFor="crowdstrikeDescription">'), false)
+  assert.equal(source.includes('<label className="field-label setting-row-label" htmlFor="crowdstrikeDomainExportToggle">'), false)
+})
+
+test('Severity now shares the same analysis-option-row row treatment as the other compact settings (consistent gap/spacing grammar)', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  const severityLabelIndex = source.indexOf('htmlFor="crowdstrikeSeverity"')
+  assert.notEqual(severityLabelIndex, -1)
+
+  const severityRowStart = source.lastIndexOf('<div className="control-row', severityLabelIndex)
+  assert.notEqual(severityRowStart, -1)
+
+  const rowOpenTagEnd = source.indexOf('>', severityRowStart)
+  const rowOpenTag = source.slice(severityRowStart, rowOpenTagEnd)
+  assert.equal(rowOpenTag.includes('control-row analysis-option-row'), true)
+})
+
+test('setting-row-label CSS gives the compact rows a shared label-column width, scoped away from Lookback/section-heading/Description/toggle labels', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+  const controlPanelSource = readFileSync(controlPanelPath, 'utf8')
+  const appSource = readFileSync(appPath, 'utf8')
+
+  assert.equal(cssSource.includes('.setting-row-label {'), true)
+  assert.equal(cssSource.includes('min-width: 9.5rem;'), true)
+
+  // Not applied to the Lookback label (out of scope - a different section, "Do not change Lookback").
+  assert.equal(appSource.includes('setting-row-label'), false)
+  // Not applied to the Export Settings section heading label.
+  assert.equal(controlPanelSource.includes('field-label setting-row-label analysis-options-label'), false)
+})
+
+test('The Best Practice helper note is indented to align under the Expiration control, not styled as an unrelated full-width paragraph', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  const ruleStart = cssSource.indexOf('.expiration-best-practice-note {')
+  const ruleEnd = cssSource.indexOf('}', ruleStart)
+  const rule = cssSource.slice(ruleStart, ruleEnd)
+
+  assert.equal(/margin:\s*0\.35rem 0 0 10rem;/.test(rule), true)
+})
+
+test('CrowdStrike Include-domains explanatory copy visually belongs to its toggle (tight gap, muted, smaller than the field label)', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  const rowRuleStart = cssSource.indexOf('.crowdstrike-domain-export-row {')
+  const rowRuleEnd = cssSource.indexOf('}', rowRuleStart)
+  const rowRule = cssSource.slice(rowRuleStart, rowRuleEnd)
+  assert.equal(rowRule.includes('gap: 0.4rem;'), true)
+  // Consistent "Setting" level top spacing with the other rows (Severity/Expiration/Description).
+  assert.equal(rowRule.includes('margin-top: 1rem;'), true)
+
+  const noteRuleStart = cssSource.indexOf('.crowdstrike-domain-export-note {')
+  const noteRuleEnd = cssSource.indexOf('}', noteRuleStart)
+  const noteRule = cssSource.slice(noteRuleStart, noteRuleEnd)
+  assert.equal(/font-size:\s*0\.86rem/.test(noteRule), true)
+})
+
+test('No app CSS targets the native date-input calendar popup, weekend coloring, or :invalid state - the browser/OS popup is left alone', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  assert.equal(cssSource.includes('type="date"'), false)
+  assert.equal(cssSource.includes("type='date'"), false)
+  assert.equal(cssSource.includes(':invalid'), false)
+  assert.equal(cssSource.includes('::-webkit-datetime'), false)
+  assert.equal(cssSource.includes('color-scheme'), false)
+
+  // The only date-input-specific rules style the text input box itself and its picker icon -
+  // never the popup calendar the OS/browser renders.
+  const iconRuleStart = cssSource.indexOf('.expiration-date-input::-webkit-calendar-picker-indicator {')
+  assert.notEqual(iconRuleStart, -1)
+  const iconRuleEnd = cssSource.indexOf('}', iconRuleStart)
+  assert.equal(cssSource.slice(iconRuleStart, iconRuleEnd).includes('color:'), false)
+})
+
+test('The Best Practice helper note is rendered by one shared BestPracticeExpirationNote helper, used in both the Defender and CrowdStrike Expiration UI', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  assert.equal(source.includes('BEST_PRACTICE_EXPIRATION_HELPER_TEXT'), true)
+  assert.equal(source.includes('function BestPracticeExpirationNote({ expirationMode })'), true)
+  assert.equal(source.includes('className="muted expiration-best-practice-note"'), true)
+
+  // Rendered exactly twice - once per workflow's Expiration control - reusing the same component
+  // rather than duplicating the condition/copy.
+  assert.equal((source.match(/<BestPracticeExpirationNote expirationMode=\{expirationMode\} \/>/g) || []).length, 2)
+
+  // Never a new card/banner - it uses the existing "muted" helper-text style, like the Lookback
+  // and CrowdStrike-domain-export notes it sits alongside.
+  assert.equal(source.includes('expiration-best-practice-note-card'), false)
+  assert.equal(source.includes('expiration-best-practice-banner'), false)
+})
+
+test('The Best Practice helper note shows only when expirationMode === BEST_PRACTICE, never for Never expires or Expires on date', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  const helperStart = source.indexOf('function BestPracticeExpirationNote({ expirationMode })')
+  const helperEnd = source.indexOf('\n}', helperStart)
+  const helperBody = source.slice(helperStart, helperEnd)
+
+  assert.equal(helperBody.includes('if (expirationMode !== EXPIRATION_MODE.BEST_PRACTICE) {'), true)
+  assert.equal(helperBody.includes('return null'), true)
+  // A single guard clause, not a per-mode branch - Never/Expires-on-date are both simply "not
+  // Best Practice" and fall through to the same null.
+  assert.equal(helperBody.includes('EXPIRATION_MODE.NEVER'), false)
+  assert.equal(helperBody.includes('EXPIRATION_MODE.EXPIRES_ON_DATE'), false)
+})
+
+test('The Best Practice helper note is placed immediately after its Expiration control in both workflows', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  const defenderExpirationRowEnd = source.indexOf('</div>', source.indexOf('htmlFor="defenderExpirationMode"'))
+  const defenderNoteIndex = source.indexOf('<BestPracticeExpirationNote', defenderExpirationRowEnd)
+  assert.notEqual(defenderNoteIndex, -1)
+  assert.ok(defenderNoteIndex - defenderExpirationRowEnd < 60, 'Defender helper note must be immediately adjacent to the Expiration control')
+
+  const crowdStrikeExpirationRowEnd = source.indexOf('</div>', source.indexOf('htmlFor="crowdstrikeExpirationMode"'))
+  const crowdStrikeNoteIndex = source.indexOf('<BestPracticeExpirationNote', crowdStrikeExpirationRowEnd)
+  assert.notEqual(crowdStrikeNoteIndex, -1)
+  assert.ok(crowdStrikeNoteIndex - crowdStrikeExpirationRowEnd < 60, 'CrowdStrike helper note must be immediately adjacent to the Expiration control')
+
+  // The native date-input UI itself is untouched.
+  assert.equal((source.match(/type="date"/g) || []).length, 2)
+})
+
+// ==================================================
+// SenderEmailAddress Best Practice recommendation (UX refinement 2)
+// ==================================================
+
+test('SenderEmailAddress values no longer render a Best Practice chip (or any recommendation) inside Detected Indicators', () => {
+  const source = readFileSync(indicatorResultsPath, 'utf8')
+
+  assert.equal(source.includes('isSenderEmailAddressIndicator'), false)
+  assert.equal(source.includes('getSenderEmailAddressRecommendationText'), false)
+  assert.equal(source.includes('senderEmailRecommendationText'), false)
+  assert.equal(source.includes('sender-email-recommendation-chip'), false)
+  assert.equal(source.includes('chip-recommended'), false)
+  assert.equal(/expirationPolicy\.js/.test(source), false)
+
+  // The per-indicator row is back to its plain value + existing warning-toggle presentation -
+  // nothing else was inserted between the value span and the (unrelated) Infrastructure Guard
+  // warning block, so no extra width/scroll was introduced.
+  const valueIndex = source.indexOf('<span className="indicator-value">{getIndicatorDisplayValue(ioc, displayMode)}</span>')
+  assert.notEqual(valueIndex, -1)
+  const nextMeaningfulMarkup = source.indexOf('{showWarning && (', valueIndex)
+  const between = source.slice(valueIndex + '<span className="indicator-value">{getIndicatorDisplayValue(ioc, displayMode)}</span>'.length, nextMeaningfulMarkup).trim()
+  assert.equal(between, '')
+})
+
+test('The obsolete recommendation-chip CSS (chip-recommended) was removed; unrelated pre-existing chip-ok/chip-bad variants were not touched', () => {
+  const cssSource = readFileSync(appStylesPath, 'utf8')
+
+  assert.equal(cssSource.includes('.chip-recommended'), false)
+  assert.equal(cssSource.includes('sender-email-recommendation-chip'), false)
+  // .chip (the generic badge class, still used elsewhere e.g. indicator-group-count) and the
+  // pre-existing chip-ok/chip-bad status variants must remain - they were not introduced solely
+  // for this feature and have other/potential other users.
+  assert.equal(cssSource.includes('.chip {'), true)
+  assert.equal(cssSource.includes('.chip-ok {'), true)
+  assert.equal(cssSource.includes('.chip-bad {'), true)
+
+  const indicatorResultsSource = readFileSync(indicatorResultsPath, 'utf8')
+  assert.equal(indicatorResultsSource.includes('className="chip indicator-group-count"'), true)
+})
+
+test('The recommendation wording (in its new advisory location) never claims CrowdStrike blocking/export eligibility for SenderEmailAddress', () => {
+  const defenderExportNoticeSource = readFileSync(defenderExportNoticePath, 'utf8')
+  const additionalInvestigationSource = readFileSync(additionalInvestigationGuidancePath, 'utf8')
+
+  assert.equal(/crowdstrike/i.test(defenderExportNoticeSource), false)
+  assert.equal(/crowdstrike/i.test(additionalInvestigationSource), false)
+})
+
+test('getSenderEmailAddressRecommendationText resolves to 365 days, derived from the centralized Best Practice policy (no unrelated duplicate literal)', () => {
+  const source = readFileSync(expirationPolicyPath, 'utf8')
+
+  const functionStart = source.indexOf('export function getSenderEmailAddressRecommendationText')
+  const functionEnd = source.indexOf('\n}', functionStart)
+  const functionBody = source.slice(functionStart, functionEnd)
+
+  assert.equal(functionBody.includes("getBestPracticeRetentionDays('SenderEmailAddress')"), true)
+  // The days value is interpolated, not a second hardcoded "365" literal in the returned string.
+  assert.equal(/`Best Practice: block the sender email address for \$\{retentionDays\} days\.`/.test(functionBody), true)
+  assert.equal(functionBody.includes('365'), false)
+})
+
+test('The Best Practice recommendation is appended to the existing email advisories via one shared, reused helper - not duplicated inline', () => {
+  const defenderExportNoticeSource = readFileSync(defenderExportNoticePath, 'utf8')
+  const additionalInvestigationSource = readFileSync(additionalInvestigationGuidancePath, 'utf8')
+
+  assert.equal(defenderExportNoticeSource.includes("from './expirationPolicy.js'"), true)
+  assert.equal(defenderExportNoticeSource.includes('getSenderEmailAddressRecommendationText'), true)
+  assert.equal(defenderExportNoticeSource.includes("'Best Practice: block the sender email address for"), false)
+
+  assert.equal(additionalInvestigationSource.includes("from './expirationPolicy.js'"), true)
+  assert.equal(additionalInvestigationSource.includes('getSenderEmailAddressRecommendationText'), true)
+  assert.equal(additionalInvestigationSource.includes("'Best Practice: block the sender email address for"), false)
+})
+
+test('No new/duplicate email advisory component or banner was introduced - only the two existing message-builders were extended', () => {
+  const appSource = readFileSync(appPath, 'utf8')
+
+  // Still exactly one AdditionalInvestigationCard usage and one defender-export-note render -
+  // both pre-existing, neither duplicated.
+  assert.equal((appSource.match(/<AdditionalInvestigationCard/g) || []).length, 1)
+  assert.equal((appSource.match(/buildDefenderExportNotice\(/g) || []).length, 1)
+})
+
+test('The email recommendation is read-only in both advisory builders: neither touches expirationMode/expirationDate nor triggers export/blocking', () => {
+  const defenderExportNoticeSource = readFileSync(defenderExportNoticePath, 'utf8')
+  const additionalInvestigationSource = readFileSync(additionalInvestigationGuidancePath, 'utf8')
+
+  for (const source of [defenderExportNoticeSource, additionalInvestigationSource]) {
+    assert.equal(source.includes('setExpirationMode'), false)
+    assert.equal(source.includes('setExpirationDate'), false)
+    assert.equal(source.includes('onExpirationModeChange'), false)
+    assert.equal(source.includes('onExpirationDateChange'), false)
+    assert.equal(source.includes('downloadDefenderCsv'), false)
+    assert.equal(source.includes('exportCrowdStrikeBlockingCsv'), false)
+  }
+
+  // Both remain plain string-returning message builders - no new rendering/severity concept was
+  // introduced here; the existing rendering component (ControlPanel/AdditionalInvestigationCard)
+  // and its existing visual style are unchanged by this refinement.
+})
+
+test('The rendering of both existing advisories (visual style/severity) is unchanged - only the message text they receive grew a sentence', () => {
+  const controlPanelSource = readFileSync(controlPanelPath, 'utf8')
+  const appSource = readFileSync(appPath, 'utf8')
+
+  assert.equal(controlPanelSource.includes('className="info-message defender-export-note defender-export-note-warning" role="status" aria-live="polite"'), true)
+  assert.equal(appSource.includes('<AdditionalInvestigationCard message={additionalInvestigationMessage} />'), true)
+})
+
+test('SenderEmailAddress export behavior is unchanged: buildDefenderCsv still excludes it, and it is still absent from the CrowdStrike-supported type list', () => {
+  const defenderSource = readFileSync(defenderCsvPath, 'utf8')
+  const crowdstrikeSource = readFileSync(crowdstrikeBlockingExportPath, 'utf8')
+
+  assert.equal(defenderSource.includes("if (indicatorType === 'senderemailaddress') {"), true)
+  assert.equal(/senderemailaddress|senderemail/i.test(crowdstrikeSource), false)
+})
+
+test('The pre-existing CrowdStrike eligibility note in ControlPanel is unchanged by this refinement', () => {
+  const source = readFileSync(controlPanelPath, 'utf8')
+
+  assert.equal(source.includes('Only IPv4, MD5, and SHA256 indicators are eligible for the CrowdStrike monitoring/blocking CSV.'), true)
+  assert.equal(source.includes('className="info-message crowdstrike-eligibility-note" role="status" aria-live="polite"'), true)
+})
+
+test('Existing IOC-type Best Practice policy values are unchanged by this refinement', () => {
+  const source = readFileSync(expirationPolicyPath, 'utf8')
+
+  assert.equal(source.includes('ipaddress: 90,'), true)
+  assert.equal(source.includes('domainname: 90,'), true)
+  assert.equal(source.includes('url: 365,'), true)
+  assert.equal(source.includes('filesha256: null,'), true)
+  assert.equal(source.includes('senderemailaddress: 365,'), true)
+  assert.equal(source.includes('emaildomain'), false)
+  assert.equal(source.includes('filename:'), false)
 })
 
 test('Both Defender and CrowdStrike Expiration controls consume the same shared expirationMode/expirationDate props and handlers', () => {

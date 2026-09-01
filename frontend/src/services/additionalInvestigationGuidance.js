@@ -1,3 +1,5 @@
+import { getSenderEmailAddressRecommendationText } from './expirationPolicy.js'
+
 function normalizeIndicatorType(value) {
   return String(value || '')
     .trim()
@@ -25,12 +27,22 @@ export function hasDetectedSenderEmailIndicators(indicators) {
   return hasAnyDetectedType(indicators, ['senderemailaddress', 'sender_email_address', 'senderemail', 'email'])
 }
 
+// Appends the Best Practice recommendation sentence to a base message when sender email
+// indicators are present. Advisory only, derived from the centralized Best Practice policy -
+// never hardcoded here, so this can't drift from the retention duration the CSV exports use.
+function withSenderEmailRecommendation(baseMessage) {
+  const recommendation = getSenderEmailAddressRecommendationText()
+  return recommendation ? `${baseMessage} ${recommendation}` : baseMessage
+}
+
 export function buildAdditionalInvestigationMessage(indicators) {
   const hasIp = hasDetectedIpIndicators(indicators)
   const hasSenderEmail = hasDetectedSenderEmailIndicators(indicators)
 
   if (hasIp && hasSenderEmail) {
-    return 'IP address and sender email indicators were detected. Investigate the IP addresses in QRadar Log Activity and the sender email addresses in Mail Relay / Forcepoint. Refer to the Detected Indicators section for the relevant values.'
+    return withSenderEmailRecommendation(
+      'IP address and sender email indicators were detected. Investigate the IP addresses in QRadar Log Activity and the sender email addresses in Mail Relay / Forcepoint. Refer to the Detected Indicators section for the relevant values.',
+    )
   }
 
   if (hasIp) {
@@ -38,7 +50,9 @@ export function buildAdditionalInvestigationMessage(indicators) {
   }
 
   if (hasSenderEmail) {
-    return 'Sender email indicators were detected. Investigate them in Mail Relay / Forcepoint. Refer to the Detected Indicators section for the relevant values.'
+    return withSenderEmailRecommendation(
+      'Sender email indicators were detected. Investigate them in Mail Relay / Forcepoint. Refer to the Detected Indicators section for the relevant values.',
+    )
   }
 
   return null

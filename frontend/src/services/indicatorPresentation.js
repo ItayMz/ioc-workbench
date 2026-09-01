@@ -36,6 +36,11 @@ export function getCopyFilterKeyForGroupLabel(groupLabel) {
   return COPY_FILTER_KEY_BY_GROUP_LABEL.get(String(groupLabel || '')) || null
 }
 
+// Shared with the "Sender Email Addresses" group definition below so the type-matching rules
+// used to group indicators and the ones used to mark an individual SenderEmailAddress row can
+// never drift apart from each other.
+const SENDER_EMAIL_ADDRESS_TYPES = ['senderemailaddress', 'sender_email_address', 'email', 'senderemail']
+
 const GROUP_DEFINITIONS = [
   { label: 'MD5', types: ['filemd5', 'md5'] },
   { label: 'SHA1', types: ['filesha1', 'sha1'] },
@@ -46,7 +51,7 @@ const GROUP_DEFINITIONS = [
   { label: 'URLs', types: ['url', 'urls'] },
   {
     label: 'Sender Email Addresses',
-    types: ['senderemailaddress', 'sender_email_address', 'email', 'senderemail'],
+    types: SENDER_EMAIL_ADDRESS_TYPES,
   },
 ]
 
@@ -55,6 +60,10 @@ function normalizeIndicatorType(value) {
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
+}
+
+export function isSenderEmailAddressIndicator(ioc) {
+  return SENDER_EMAIL_ADDRESS_TYPES.includes(normalizeIndicatorType(ioc?.indicator_type))
 }
 
 function normalizeCopyFilterKey(value) {

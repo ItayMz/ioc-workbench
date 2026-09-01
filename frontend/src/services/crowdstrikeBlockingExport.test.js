@@ -98,7 +98,8 @@ test('only IPv4 MD5 and SHA256 are included in blocking rows', () => {
     indicator('SenderEmailAddress', 'user@test.com'),
   ], { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
 
-  assert.deepEqual(rows.map((row) => row.type), ['sha256', 'md5', 'ipv4'])
+  // Rows are sorted by exported type alphabetically: ipv4, md5, sha256.
+  assert.deepEqual(rows.map((row) => row.type), ['ipv4', 'md5', 'sha256'])
 })
 
 test('domains are excluded by default and included only when option is enabled', () => {
@@ -158,10 +159,11 @@ test('type and action mappings are exact', () => {
     indicator('IpAddress', '10.10.10.10'),
   ], { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
 
+  // Rows are sorted by exported type alphabetically: ipv4, md5, sha256.
   assert.deepEqual(rows.map((row) => [row.type, row.action]), [
-    ['sha256', 'prevent'],
-    ['md5', 'prevent'],
     ['ipv4', 'detect'],
+    ['md5', 'prevent'],
+    ['sha256', 'prevent'],
   ])
 })
 
@@ -222,14 +224,15 @@ test('duplicate indicators are exported once and refanged values are used', () =
   ], { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
 
   assert.equal(rows.length, 3)
+  // Rows are sorted by exported type alphabetically: ipv4, md5, sha256.
   assert.deepEqual(rows.map((row) => row.value), [
-    'a'.repeat(64),
-    'd94873ad85946c78543fce6eb38cee78',
     '193.115.16.32',
+    'd94873ad85946c78543fce6eb38cee78',
+    'a'.repeat(64),
   ])
 })
 
-test('rows are ordered SHA256 then MD5 then IPv4 with stable order within type', () => {
+test('rows are ordered by type alphabetically (ipv4, md5, sha256), then by value alphabetically within each type', () => {
   const rows = getCrowdStrikeBlockingRows([
     indicator('IpAddress', '8.8.8.8'),
     indicator('FileMd5', '1'.repeat(32)),
@@ -239,14 +242,14 @@ test('rows are ordered SHA256 then MD5 then IPv4 with stable order within type',
     indicator('IpAddress', '1.1.1.1'),
   ], { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
 
-  assert.deepEqual(rows.map((row) => row.type), ['sha256', 'sha256', 'md5', 'md5', 'ipv4', 'ipv4'])
+  assert.deepEqual(rows.map((row) => row.type), ['ipv4', 'ipv4', 'md5', 'md5', 'sha256', 'sha256'])
   assert.deepEqual(rows.map((row) => row.value), [
-    '2'.repeat(64),
-    '4'.repeat(64),
+    '1.1.1.1',
+    '8.8.8.8',
     '1'.repeat(32),
     '3'.repeat(32),
-    '8.8.8.8',
-    '1.1.1.1',
+    '2'.repeat(64),
+    '4'.repeat(64),
   ])
 })
 
@@ -539,4 +542,49 @@ test('CrowdStrike CSV export preserves mixed-language description exactly after 
     assert.equal(result.payload.startsWith('\uFEFF'), true)
     assert.equal(result.payload.slice(1).includes('\uFEFF'), false)
   })
+})
+
+// ==================================================
+// Row sorting: group by type, then value (CSV-export organization refinement)
+// ==================================================
+
+test('CrowdStrike Domain rows still only appear when the existing Include Domains option is enabled, unaffected by sorting', () => {
+  const indicators = [
+    indicator('FileSha256', 'b'.repeat(64)),
+    indicator('DomainName', 'evil.example'),
+    indicator('IpAddress', '10.0.0.5'),
+  ]
+
+  const withoutDomains = getCrowdStrikeBlockingRows(indicators, { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
+  assert.deepEqual(withoutDomains.map((row) => row.type), ['ipv4', 'sha256'])
+
+  const withDomains = getCrowdStrikeBlockingRows(indicators, { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION, includeDomains: true })
+  assert.deepEqual(withDomains.map((row) => row.type), ['domain', 'ipv4', 'sha256'])
+})
+
+test('Sorting does not mutate the caller-provided indicators array', () => {
+  const indicators = [
+    indicator('FileSha256', 'b'.repeat(64)),
+    indicator('IpAddress', '10.0.0.5'),
+    indicator('FileMd5', 'a'.repeat(32)),
+  ]
+  const originalOrder = indicators.map((entry) => entry.indicator_type)
+
+  getCrowdStrikeBlockingRows(indicators, { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
+
+  assert.deepEqual(indicators.map((entry) => entry.indicator_type), originalOrder)
+})
+
+test('Repeated generation from the same logical IOC set produces the same row ordering (deterministic)', () => {
+  const buildIndicators = () => [
+    indicator('FileSha256', 'b'.repeat(64)),
+    indicator('IpAddress', '10.0.0.5'),
+    indicator('FileMd5', 'a'.repeat(32)),
+    indicator('IpAddress', '1.1.1.1'),
+  ]
+
+  const first = getCrowdStrikeBlockingRows(buildIndicators(), { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
+  const second = getCrowdStrikeBlockingRows(buildIndicators(), { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
+
+  assert.deepEqual(first.map((row) => [row.type, row.value]), second.map((row) => [row.type, row.value]))
 })

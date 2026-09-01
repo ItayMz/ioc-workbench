@@ -1,14 +1,18 @@
 export const EXPIRATION_MODE = {
+  BEST_PRACTICE: 'best_practice',
   NEVER: 'never',
   EXPIRES_ON_DATE: 'expires_on_date',
 }
 
 export const EXPIRATION_MODE_OPTIONS = [
+  { value: EXPIRATION_MODE.BEST_PRACTICE, label: 'Best Practice' },
   { value: EXPIRATION_MODE.NEVER, label: 'Never expires' },
   { value: EXPIRATION_MODE.EXPIRES_ON_DATE, label: 'Expires on date' },
 ]
 
 export const EXPIRATION_EXPORT_BLOCKED_MESSAGE = 'Select a valid future expiration date, or choose Never expires.'
+
+export const BEST_PRACTICE_EXPIRATION_HELPER_TEXT = 'Automatically applies the recommended expiration based on IOC type.'
 
 const DATE_STRING_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
 
@@ -50,6 +54,16 @@ function getLocalCalendarDateString(referenceDate) {
 export function getMinimumExpirationDate(referenceDate = new Date()) {
   const tomorrow = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate() + 1)
   return getLocalCalendarDateString(tomorrow)
+}
+
+// Adds a number of calendar days to a reference date and returns the result as a YYYY-MM-DD
+// calendar-date string, using local Date getters/constructor fields only (never UTC parsing or
+// ISO round-tripping) so the calculated calendar day can never shift due to timezone conversion.
+// Used by the Best Practice expiration policy to project a retention period forward from the
+// export date.
+export function getFutureCalendarDateString(daysFromReference, referenceDate = new Date()) {
+  const future = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate() + daysFromReference)
+  return getLocalCalendarDateString(future)
 }
 
 export function isValidExpirationDate(dateString, referenceDate = new Date()) {

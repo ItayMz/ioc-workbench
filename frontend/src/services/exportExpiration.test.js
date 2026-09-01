@@ -9,17 +9,31 @@ import {
   formatCrowdStrikeExpiration,
   formatDefenderExpirationTime,
   getExpirationBlockedTitle,
+  getFutureCalendarDateString,
   getMinimumExpirationDate,
   isExpirationConfigValid,
   isValidExpirationDate,
 } from './exportExpiration.js'
 
-test('EXPIRATION_MODE and EXPIRATION_MODE_OPTIONS expose exactly Never expires and Expires on date', () => {
-  assert.deepEqual(EXPIRATION_MODE, { NEVER: 'never', EXPIRES_ON_DATE: 'expires_on_date' })
+test('EXPIRATION_MODE and EXPIRATION_MODE_OPTIONS expose exactly Best Practice, Never expires, and Expires on date, with Best Practice listed first', () => {
+  assert.deepEqual(EXPIRATION_MODE, { BEST_PRACTICE: 'best_practice', NEVER: 'never', EXPIRES_ON_DATE: 'expires_on_date' })
   assert.deepEqual(EXPIRATION_MODE_OPTIONS, [
+    { value: 'best_practice', label: 'Best Practice' },
     { value: 'never', label: 'Never expires' },
     { value: 'expires_on_date', label: 'Expires on date' },
   ])
+})
+
+test('isExpirationConfigValid: Best Practice is always valid regardless of any stored date', () => {
+  const referenceDate = new Date(2026, 10, 29, 10, 0, 0)
+
+  assert.equal(isExpirationConfigValid({ mode: EXPIRATION_MODE.BEST_PRACTICE, date: '' }, referenceDate), true)
+  assert.equal(isExpirationConfigValid({ mode: EXPIRATION_MODE.BEST_PRACTICE, date: '2020-01-01' }, referenceDate), true)
+})
+
+test('formatDefenderExpirationTime and formatCrowdStrikeExpiration: Best Practice mode produces an empty string (Best Practice never calls these with a raw mode/date pair)', () => {
+  assert.equal(formatDefenderExpirationTime({ mode: EXPIRATION_MODE.BEST_PRACTICE, date: '' }), '')
+  assert.equal(formatCrowdStrikeExpiration({ mode: EXPIRATION_MODE.BEST_PRACTICE, date: '' }), '')
 })
 
 test('getMinimumExpirationDate returns tomorrow using the LOCAL calendar date, not UTC', () => {
@@ -186,6 +200,28 @@ test('formatCrowdStrikeExpiration never shifts the selected calendar day (no Dat
   assert.equal(result.startsWith('29 Nov'), true)
   assert.equal(result.startsWith('28 Nov'), false)
   assert.equal(result.startsWith('30 Nov'), false)
+})
+
+test('getFutureCalendarDateString adds calendar days using local Date fields, with correct month/year rollover', () => {
+  const referenceDate = new Date(2026, 8, 1, 23, 30, 0) // 2026-09-01 23:30 local time
+
+  assert.equal(getFutureCalendarDateString(90, referenceDate), '2026-11-30')
+  assert.equal(getFutureCalendarDateString(365, referenceDate), '2027-09-01')
+  assert.equal(getFutureCalendarDateString(30, referenceDate), '2026-10-01')
+  assert.equal(getFutureCalendarDateString(0, referenceDate), '2026-09-01')
+})
+
+test('getFutureCalendarDateString never shifts the calendar day via UTC/timezone conversion', () => {
+  const lateNightReference = new Date(2026, 8, 1, 23, 59, 59)
+  assert.equal(getFutureCalendarDateString(90, lateNightReference), '2026-11-30')
+
+  const source = readFileSync(new URL('./exportExpiration.js', import.meta.url), 'utf8')
+  const functionStart = source.indexOf('export function getFutureCalendarDateString')
+  const functionEnd = source.indexOf('}', functionStart)
+  const functionBody = source.slice(functionStart, functionEnd)
+  assert.equal(functionBody.includes('toISOString'), false)
+  assert.equal(functionBody.includes('Intl.'), false)
+  assert.equal(functionBody.includes('getUTC'), false)
 })
 
 test('formatting functions never use Date, Intl, or other locale/timezone-dependent APIs', () => {

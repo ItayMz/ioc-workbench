@@ -76,6 +76,10 @@ import {
   isExpirationConfigValid,
 } from './services/exportExpiration.js'
 import {
+  formatCrowdStrikeBestPracticeExpiration,
+  formatDefenderBestPracticeExpirationTime,
+} from './services/expirationPolicy.js'
+import {
   INACTIVITY_TIMEOUT_MS,
   SESSION_ACTIVITY_EVENT_NAMES,
   SESSION_IDLE_MESSAGE,
@@ -159,7 +163,7 @@ function App() {
   const [isGlobalFileDragActive, setIsGlobalFileDragActive] = useState(false)
   const [isControlPanelVisible, setIsControlPanelVisible] = useState(true)
   const [blockingOverrides, setBlockingOverrides] = useState({})
-  const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.NEVER)
+  const [expirationMode, setExpirationMode] = useState(EXPIRATION_MODE.BEST_PRACTICE)
   const [expirationDate, setExpirationDate] = useState('')
   const [isSessionIdle, setIsSessionIdle] = useState(false)
   const isMountedRef = useRef(true)
@@ -186,6 +190,15 @@ function App() {
   })
 
   const isExpirationValid = isExpirationConfigValid({ mode: expirationMode, date: expirationDate })
+  // Best Practice resolves a per-row expiration from each indicator's IOC type (see
+  // expirationPolicy.js); Never expires / Expires on date keep the existing single-value-for-every-
+  // row behavior via the unchanged platform formatters.
+  const resolveDefenderExpirationTime = expirationMode === EXPIRATION_MODE.BEST_PRACTICE
+    ? (indicator) => formatDefenderBestPracticeExpirationTime(indicator.indicator_type)
+    : formatDefenderExpirationTime({ mode: expirationMode, date: expirationDate })
+  const resolveCrowdStrikeExpiration = expirationMode === EXPIRATION_MODE.BEST_PRACTICE
+    ? (type) => formatCrowdStrikeBestPracticeExpiration(type)
+    : formatCrowdStrikeExpiration({ mode: expirationMode, date: expirationDate })
 
   const backendActionsDisabled = shouldDisableBackendActions(backendConnectionState, isProcessingInputs)
   const backendStatusContent = getBackendStatusContent(backendConnectionState)
@@ -550,7 +563,7 @@ function App() {
         iocMetadata: payload.iocMetadata,
         campaignName: payload.campaignName,
         defaultCategory: payload.defaultCategory,
-        expirationTime: formatDefenderExpirationTime({ mode: expirationMode, date: expirationDate }),
+        expirationTime: resolveDefenderExpirationTime,
       })
 
       const excludedCount = countExcludedByInfrastructureGuard(parseResult?.indicators, parseResult?.infrastructure, blockingOverrides)
@@ -583,7 +596,7 @@ function App() {
       description: crowdStrikeDescription,
       includeDomains: includeDomainsInCrowdStrikeExport,
       campaignName: crowdStrikeCampaignName,
-      expiration: formatCrowdStrikeExpiration({ mode: expirationMode, date: expirationDate }),
+      expiration: resolveCrowdStrikeExpiration,
     })
 
     if (!exported) {
@@ -645,7 +658,7 @@ function App() {
     setIsLookbackRefreshing(false)
     setCrowdStrikeSeverity(CROWDSTRIKE_DEFAULT_SEVERITY)
     setIncludeDomainsInCrowdStrikeExport(false)
-    setExpirationMode(EXPIRATION_MODE.NEVER)
+    setExpirationMode(EXPIRATION_MODE.BEST_PRACTICE)
     setExpirationDate('')
     setWorkflowMode(WORKFLOW_MODE.DEFENDER)
     setDisplayedWorkflowMode(WORKFLOW_MODE.DEFENDER)

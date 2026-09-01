@@ -1,4 +1,5 @@
 import { downloadCsvContent } from './downloadFile.js'
+import { compareExportRowsByTypeThenValue } from './exportRowSorting.js'
 
 export const CROWDSTRIKE_BLOCKING_CSV_COLUMNS = [
   'type',
@@ -107,12 +108,18 @@ export function normalizeCrowdStrikeSeverity(value) {
 export function getCrowdStrikeBlockingRows(indicators, { severity, description, includeDomains = false, expiration = '' } = {}) {
   const normalizedSeverity = normalizeCrowdStrikeSeverity(severity)
   const safeDescription = sanitizeUserCsvField(description)
-  const safeExpiration = String(expiration || '')
-  const exportTypeOrder = includeDomains
+  // expiration may be a fixed string (Never expires / manual Expires on date - the same value for
+  // every row, as before) or a per-type resolver function (Best Practice - each row's resolved
+  // CrowdStrike type, e.g. 'ipv4'/'md5'/'sha256'/'domain', gets its own expiration).
+  const resolveExpiration = typeof expiration === 'function' ? expiration : () => expiration
+  // The supported-type contract (which types CrowdStrike export includes at all, and whether
+  // Domain is included) is unchanged - only used here as a membership check, not as the final row
+  // order. Final row order is produced by the alphabetical sort below.
+  const allowedTypes = new Set(includeDomains
     ? CROWDSTRIKE_BLOCKING_EXPORT_TYPE_ORDER_WITH_DOMAINS
-    : CROWDSTRIKE_BLOCKING_EXPORT_TYPE_ORDER
-  const byType = new Map(exportTypeOrder.map((type) => [type, []]))
+    : CROWDSTRIKE_BLOCKING_EXPORT_TYPE_ORDER)
   const seen = new Set()
+  const rows = []
 
   for (const indicator of indicators || []) {
     if (!indicator?.valid) {
@@ -120,7 +127,7 @@ export function getCrowdStrikeBlockingRows(indicators, { severity, description, 
     }
 
     const type = resolveBlockingType(indicator, { includeDomains })
-    if (!type || !byType.has(type)) {
+    if (!type || !allowedTypes.has(type)) {
       continue
     }
 
@@ -135,24 +142,23 @@ export function getCrowdStrikeBlockingRows(indicators, { severity, description, 
     }
 
     seen.add(dedupeKey)
-    byType.get(type).push({
+    rows.push({
       type,
       value,
       action: ACTION_BY_TYPE[type],
       severity: normalizedSeverity,
       description: safeDescription,
       platforms: CROWDSTRIKE_BLOCKING_FIXED_PLATFORMS,
-      expiration: safeExpiration,
+      expiration: String(resolveExpiration(type) || ''),
       applied_globally: CROWDSTRIKE_BLOCKING_FIXED_APPLIED_GLOBALLY,
     })
   }
 
-  const ordered = []
-  for (const type of exportTypeOrder) {
-    ordered.push(...byType.get(type))
-  }
+  // Sort a copy of the export-only row list - the caller's `indicators` array is never mutated or
+  // reordered by this export path.
+  rows.sort((left, right) => compareExportRowsByTypeThenValue(left.type, left.value, right.type, right.value))
 
-  return ordered
+  return rows
 }
 
 export function getCrowdStrikeBlockingEligibleCount(indicators, { includeDomains = false } = {}) {

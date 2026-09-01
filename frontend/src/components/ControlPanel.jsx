@@ -1,9 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFENDER_CATEGORY_OPTIONS } from '../services/defenderCategories.js'
-import { EXPIRATION_MODE, EXPIRATION_MODE_OPTIONS, getMinimumExpirationDate } from '../services/exportExpiration.js'
+import {
+  BEST_PRACTICE_EXPIRATION_HELPER_TEXT,
+  EXPIRATION_MODE,
+  EXPIRATION_MODE_OPTIONS,
+  getMinimumExpirationDate,
+} from '../services/exportExpiration.js'
 import { WORKFLOW_MODE } from '../services/workflowMode.js'
 import Icon from './Icon.jsx'
 import ThemedSelect from './ThemedSelect.jsx'
+
+// Shared between the Defender and CrowdStrike Expiration controls so the condition and copy
+// can never drift apart between the two workflows - the underlying expirationMode is one shared
+// state (see App.jsx), so this note is identical wherever it renders.
+function BestPracticeExpirationNote({ expirationMode }) {
+  if (expirationMode !== EXPIRATION_MODE.BEST_PRACTICE) {
+    return null
+  }
+
+  return <p className="muted expiration-best-practice-note">{BEST_PRACTICE_EXPIRATION_HELPER_TEXT}</p>
+}
 
 function ControlPanel({
   rawText,
@@ -238,7 +254,7 @@ function ControlPanel({
 
       {showDefenderControls && (
         <div className="control-row analysis-option-row">
-          <label className="field-label" htmlFor="campaignNameInput">Campaign name</label>
+          <label className="field-label setting-row-label" htmlFor="campaignNameInput">Campaign name</label>
           <input
             id="campaignNameInput"
             className="campaign-input"
@@ -253,7 +269,7 @@ function ControlPanel({
 
       {showDefenderControls && (
         <div className="control-row analysis-option-row">
-          <label className="field-label" htmlFor="defaultCategorySelect">Default Category</label>
+          <label className="field-label setting-row-label" htmlFor="defaultCategorySelect">Default Category</label>
           <ThemedSelect
             id="defaultCategorySelect"
             label="Default Category"
@@ -266,34 +282,37 @@ function ControlPanel({
       )}
 
       {showDefenderControls && (
-        <div className="control-row analysis-option-row">
-          <label className="field-label" htmlFor="defenderExpirationMode">Expiration</label>
-          <ThemedSelect
-            id="defenderExpirationMode"
-            label="Expiration"
-            value={expirationMode}
-            onValueChange={onExpirationModeChange}
-            disabled={isProcessingInputs}
-            options={EXPIRATION_MODE_OPTIONS}
-          />
-          {expirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
-            <input
-              type="date"
-              className="expiration-date-input"
-              value={expirationDate}
-              min={minExpirationDate}
-              onChange={(event) => onExpirationDateChange(event.target.value)}
+        <>
+          <div className="control-row analysis-option-row">
+            <label className="field-label setting-row-label" htmlFor="defenderExpirationMode">Expiration</label>
+            <ThemedSelect
+              id="defenderExpirationMode"
+              label="Expiration"
+              value={expirationMode}
+              onValueChange={onExpirationModeChange}
               disabled={isProcessingInputs}
-              aria-label="Defender expiration date"
+              options={EXPIRATION_MODE_OPTIONS}
             />
-          )}
-        </div>
+            {expirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
+              <input
+                type="date"
+                className="expiration-date-input"
+                value={expirationDate}
+                min={minExpirationDate}
+                onChange={(event) => onExpirationDateChange(event.target.value)}
+                disabled={isProcessingInputs}
+                aria-label="Defender expiration date"
+              />
+            )}
+          </div>
+          <BestPracticeExpirationNote expirationMode={expirationMode} />
+        </>
       )}
 
       {!showDefenderControls && (
         <>
-          <div className="control-row">
-            <label className="field-label" htmlFor="crowdstrikeSeverity">Severity</label>
+          <div className="control-row analysis-option-row">
+            <label className="field-label setting-row-label" htmlFor="crowdstrikeSeverity">Severity</label>
             <ThemedSelect
               id="crowdstrikeSeverity"
               label="Severity"
@@ -308,7 +327,7 @@ function ControlPanel({
           </div>
 
           <div className="control-row analysis-option-row crowdstrike-expiration-row">
-            <label className="field-label" htmlFor="crowdstrikeExpirationMode">Expiration</label>
+            <label className="field-label setting-row-label" htmlFor="crowdstrikeExpirationMode">Expiration</label>
             <ThemedSelect
               id="crowdstrikeExpirationMode"
               label="Expiration"
@@ -329,6 +348,7 @@ function ControlPanel({
               />
             )}
           </div>
+          <BestPracticeExpirationNote expirationMode={expirationMode} />
 
           <div className="control-row control-row-column crowdstrike-description-row">
             <label className="field-label" htmlFor="crowdstrikeDescription">Description</label>

@@ -137,6 +137,17 @@ h2 {
   color: var(--muted);
 }
 
+/* Gives the compact Export Settings rows (Campaign name / Default Category / Expiration /
+   Severity) a shared label column so their controls all begin at the same horizontal position,
+   in both Defender and CrowdStrike. Not applied to the Description or Include-domains-toggle
+   labels, which use their own row layouts (see .crowdstrike-description-row and
+   .crowdstrike-domain-export-header) and are intentionally not part of this aligned column.
+   .expiration-best-practice-note's margin-left below is kept in sync with this width + the
+   .analysis-option-row gap so the helper text indents under the CONTROL, not the label. */
+.setting-row-label {
+  min-width: 9.5rem;
+}
+
 .lookback-select {
   border-radius: 8px;
   border: 1px solid var(--border);
@@ -754,7 +765,7 @@ button:disabled {
 }
 
 .crowdstrike-domain-export-row {
-  margin-top: 0.85rem;
+  margin-top: 1rem;
   gap: 0.4rem;
 }
 
@@ -792,6 +803,15 @@ button:disabled {
 
 .defender-lookback-note {
   margin: 0.5rem 0 0;
+  max-width: 68ch;
+  font-size: 0.86rem;
+}
+
+.expiration-best-practice-note {
+  /* Indented to start under the Expiration CONTROL (not the label): .setting-row-label's
+     min-width (9.5rem) + .analysis-option-row's gap (0.5rem). Kept in sync with those two values
+     intentionally rather than via a CSS variable, since both live in this one stylesheet. */
+  margin: 0.35rem 0 0 10rem;
   max-width: 68ch;
   font-size: 0.86rem;
 }
@@ -1705,6 +1725,14 @@ button:disabled {
 @media (max-width: 720px) {
   #root {
     padding: 0.9rem;
+  }
+
+  .setting-row-label {
+    min-width: 0;
+  }
+
+  .expiration-best-practice-note {
+    margin-left: 0;
   }
 
   .top-header,

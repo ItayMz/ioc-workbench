@@ -1,4 +1,5 @@
 import { downloadCsvContent } from './downloadFile.js'
+import { compareExportRowsByTypeThenValue } from './exportRowSorting.js'
 
 export const DEFENDER_CSV_FILENAME = 'defender_iocs.csv'
 
@@ -254,7 +255,16 @@ export function buildDefenderCsv({
 } = {}) {
   const { lookup, detectedCampaignName } = buildMetadataLookup(iocMetadata)
   const manualCampaignName = String(campaignName || '').trim() || String(campaign_name || '').trim() || null
-  const rows = []
+  // expirationTime may be a fixed string (Never expires / manual Expires on date - the same value
+  // for every row, as before) or a per-indicator resolver function (Best Practice - each row's
+  // IOC type gets its own expiration).
+  const resolveExpirationTime = typeof expirationTime === 'function' ? expirationTime : () => expirationTime
+
+  // Each descriptor carries the complete indicator plus its resolved row-level fields as one unit,
+  // so sorting below reorders whole rows (indicator + metadata together) rather than any individual
+  // column in isolation - Expiration/Action/Severity/Title/Description/Category all stay correctly
+  // attached to their indicator regardless of where the row ends up after sorting.
+  const rowDescriptors = []
 
   for (const indicator of indicators || []) {
     if (!indicator?.valid || !indicator?.indicator_type) {
@@ -271,21 +281,33 @@ export function buildDefenderCsv({
     const campaignForRow = manualCampaignName || bestValue(metadataBucket.campaignNames) || detectedCampaignName
     const category = normalizeCategory(rowCategory || defaultCategory)
 
-    rows.push([
-      toCsvValue(indicator.indicator_type),
-      toCsvValue(indicator.refanged_value),
-      toCsvValue(expirationTime),
-      toCsvValue(indicator.action),
-      toCsvValue(indicator.severity),
-      toCsvValue(buildRowTitle(campaignForRow)),
-      toCsvValue(buildRowDescription(campaignForRow)),
-      '',
-      '',
-      toCsvValue(category),
-      '',
-      toCsvValue(indicator.generate_alert),
-    ])
+    rowDescriptors.push({ indicator, campaignForRow, category })
   }
+
+  // Sort a copy of the export-only row descriptors - the caller's `indicators` array (and thus the
+  // Detected Indicators UI / analysis result ordering, which read that same array) is never
+  // mutated or reordered by this export path.
+  rowDescriptors.sort((left, right) => compareExportRowsByTypeThenValue(
+    left.indicator.indicator_type,
+    left.indicator.refanged_value,
+    right.indicator.indicator_type,
+    right.indicator.refanged_value,
+  ))
+
+  const rows = rowDescriptors.map(({ indicator, campaignForRow, category }) => [
+    toCsvValue(indicator.indicator_type),
+    toCsvValue(indicator.refanged_value),
+    toCsvValue(resolveExpirationTime(indicator)),
+    toCsvValue(indicator.action),
+    toCsvValue(indicator.severity),
+    toCsvValue(buildRowTitle(campaignForRow)),
+    toCsvValue(buildRowDescription(campaignForRow)),
+    '',
+    '',
+    toCsvValue(category),
+    '',
+    toCsvValue(indicator.generate_alert),
+  ])
 
   return `\ufeff${serializeCsvRows(rows)}`
 }

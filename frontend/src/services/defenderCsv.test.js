@@ -231,7 +231,9 @@ test('sender emails are excluded and duplicate rows are preserved', () => {
   const duplicateFixture = fixtures.cases[3]
   const duplicateRows = parseCsvRows(stripBom(buildDefenderCsv(getFixtureInput(duplicateFixture)))).slice(1)
   assert.equal(duplicateRows.length, 4)
-  assert.deepEqual(duplicateRows.map((row) => row[1]), ['8.8.8.8', '8.8.8.8', 'dup.example', 'dup.example'])
+  // Rows are grouped by IndicatorType alphabetically (DomainName before IpAddress), so the two
+  // "dup.example" rows sort before the two "8.8.8.8" rows.
+  assert.deepEqual(duplicateRows.map((row) => row[1]), ['dup.example', 'dup.example', '8.8.8.8', '8.8.8.8'])
 })
 
 test('campaign fallback and category normalization remain correct', () => {
@@ -244,11 +246,13 @@ test('campaign fallback and category normalization remain correct', () => {
   const categoryFixture = fixtures.cases[2]
   const categoryRows = parseCsvRows(stripBom(buildDefenderCsv(getFixtureInput(categoryFixture)))).slice(1)
 
+  // Rows are sorted by IndicatorType alphabetically: DomainName, FileMd5, IpAddress, Url.
+  assert.deepEqual(categoryRows.map((row) => row[0]), ['DomainName', 'FileMd5', 'IpAddress', 'Url'])
   assert.deepEqual(categoryRows.map((row) => row[9]), [
-    'CommandAndControl',
-    'CommandAndControl',
-    'Ransomware',
     'Malware',
+    'Ransomware',
+    'CommandAndControl',
+    'CommandAndControl',
   ])
 })
 
@@ -261,9 +265,14 @@ test('CSV escaping preserves commas quotes newlines and Unicode/Hebrew', () => {
   assert.equal(actual.includes('Manual, ""הקמפיין""'), true)
   assert.equal(actual.includes('https://example.com/path?query=a,b&quote=""x""'), true)
   assert.equal(actual.includes('line1\nline2'), true)
-  assert.equal(rows[1][1], 'https://example.com/path?query=a,b&quote="x"')
+
+  // Rows are grouped by IndicatorType alphabetically: both DomainName rows (sorted by value) come
+  // before the single Url row. Within DomainName, 'line1\nline2' sorts before 'שלום.example'
+  // under plain ordinal comparison (not locale-collation-dependent).
+  assert.deepEqual(rows.slice(1).map((row) => row[0]), ['DomainName', 'DomainName', 'Url'])
+  assert.equal(rows[1][1], 'line1\nline2')
   assert.equal(rows[2][1], 'שלום.example')
-  assert.equal(rows[3][1], 'line1\nline2')
+  assert.equal(rows[3][1], 'https://example.com/path?query=a,b&quote="x"')
 })
 
 test('Defender schema remains exactly the same 12 columns - ExpirationTime already existed and is not duplicated', () => {
@@ -372,6 +381,132 @@ test('Populating ExpirationTime does not change any other column or row count (e
       assert.equal(withExpiration[index][column], withoutExpiration[index][column])
     }
   }
+})
+
+// ==================================================
+// Row sorting: group by IOC type, then value (CSV-export organization refinement)
+// ==================================================
+
+test('Defender rows are sorted by IndicatorType alphabetically', () => {
+  const csv = buildDefenderCsv({
+    indicators: [
+      indicator('c.example', 'c.example', 'DomainName', 'Block'),
+      indicator('u'.repeat(64), 'u'.repeat(64), 'FileSha256', 'BlockAndRemediate'),
+      indicator('1.1.1.1', '1.1.1.1', 'IpAddress', 'Block'),
+      indicator('https://evil.example', 'https://evil.example', 'Url', 'Block'),
+    ],
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+  assert.deepEqual(rows.map((row) => row[0]), ['DomainName', 'FileSha256', 'IpAddress', 'Url'])
+})
+
+test('Multiple occurrences of the same Defender type become one contiguous group', () => {
+  const csv = buildDefenderCsv({
+    indicators: [
+      indicator('hash-c', 'hash-c', 'FileSha256', 'BlockAndRemediate'),
+      indicator('evil-b.example', 'evil-b.example', 'DomainName', 'Block'),
+      indicator('hash-a', 'hash-a', 'FileSha256', 'BlockAndRemediate'),
+      indicator('203.0.113.20', '203.0.113.20', 'IpAddress', 'Block'),
+      indicator('evil-a.example', 'evil-a.example', 'DomainName', 'Block'),
+      indicator('hash-b', 'hash-b', 'FileSha256', 'BlockAndRemediate'),
+      indicator('198.51.100.5', '198.51.100.5', 'IpAddress', 'Block'),
+    ],
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+  const types = rows.map((row) => row[0])
+  assert.deepEqual(types, ['DomainName', 'DomainName', 'FileSha256', 'FileSha256', 'FileSha256', 'IpAddress', 'IpAddress'])
+
+  // Contiguous: each type appears in exactly one unbroken run, never split across the CSV.
+  const seenTypes = new Set()
+  let previousType = null
+  for (const type of types) {
+    if (type !== previousType) {
+      assert.equal(seenTypes.has(type), false, `${type} appeared in more than one run`)
+      seenTypes.add(type)
+      previousType = type
+    }
+  }
+})
+
+test('Defender values within each type are sorted alphabetically (secondary key)', () => {
+  const csv = buildDefenderCsv({
+    indicators: [
+      indicator('hash-c', 'hash-c', 'FileSha256', 'BlockAndRemediate'),
+      indicator('hash-a', 'hash-a', 'FileSha256', 'BlockAndRemediate'),
+      indicator('hash-b', 'hash-b', 'FileSha256', 'BlockAndRemediate'),
+    ],
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+  assert.deepEqual(rows.map((row) => row[1]), ['hash-a', 'hash-b', 'hash-c'])
+})
+
+test('A mixed sequence (FileSha256, DomainName, FileSha256, IpAddress, DomainName, FileSha256) exports grouped and sorted', () => {
+  const csv = buildDefenderCsv({
+    indicators: [
+      indicator('hash-c', 'hash-c', 'FileSha256', 'BlockAndRemediate'),
+      indicator('evil-b.example', 'evil-b.example', 'DomainName', 'Block'),
+      indicator('hash-a', 'hash-a', 'FileSha256', 'BlockAndRemediate'),
+      indicator('203.0.113.20', '203.0.113.20', 'IpAddress', 'Block'),
+      indicator('evil-a.example', 'evil-a.example', 'DomainName', 'Block'),
+      indicator('hash-b', 'hash-b', 'FileSha256', 'BlockAndRemediate'),
+    ],
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+
+  assert.deepEqual(rows.map((row) => [row[0], row[1]]), [
+    ['DomainName', 'evil-a.example'],
+    ['DomainName', 'evil-b.example'],
+    ['FileSha256', 'hash-a'],
+    ['FileSha256', 'hash-b'],
+    ['FileSha256', 'hash-c'],
+    ['IpAddress', '203.0.113.20'],
+  ])
+})
+
+test('Complete Defender row metadata (Value/Action/Severity/GenerateAlert) remains attached to the correct indicator after sorting', () => {
+  const csv = buildDefenderCsv({
+    indicators: [
+      indicator('hash-c', 'hash-c', 'FileSha256', 'BlockAndRemediate', 'Medium', false),
+      indicator('evil.example', 'evil.example', 'DomainName', 'Block', 'High', true),
+      indicator('9.9.9.9', '9.9.9.9', 'IpAddress', 'Block', 'Low', true),
+    ],
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+  const byType = Object.fromEntries(rows.map((row) => [row[0], row]))
+
+  // Sorted order is DomainName, FileSha256, IpAddress - each row's own Action/Severity/
+  // GenerateAlert must travel with it, not shift to whichever row lands at that position.
+  assert.deepEqual(byType.DomainName.slice(1, 5), ['evil.example', '', 'Block', 'High'])
+  assert.deepEqual(byType.FileSha256.slice(1, 5), ['hash-c', '', 'BlockAndRemediate', 'Medium'])
+  assert.equal(byType.FileSha256[11], 'False')
+  assert.deepEqual(byType.IpAddress.slice(1, 5), ['9.9.9.9', '', 'Block', 'Low'])
+})
+
+test('Sorting does not mutate the caller-provided indicators array', () => {
+  const indicators = [
+    indicator('hash-c', 'hash-c', 'FileSha256', 'BlockAndRemediate'),
+    indicator('evil.example', 'evil.example', 'DomainName', 'Block'),
+    indicator('9.9.9.9', '9.9.9.9', 'IpAddress', 'Block'),
+  ]
+  const originalOrder = indicators.map((entry) => entry.indicator_type)
+
+  buildDefenderCsv({ indicators })
+
+  assert.deepEqual(indicators.map((entry) => entry.indicator_type), originalOrder)
+})
+
+test('Repeated generation from the same logical IOC set produces the same row ordering (deterministic)', () => {
+  const buildIndicators = () => [
+    indicator('hash-c', 'hash-c', 'FileSha256', 'BlockAndRemediate'),
+    indicator('evil-b.example', 'evil-b.example', 'DomainName', 'Block'),
+    indicator('hash-a', 'hash-a', 'FileSha256', 'BlockAndRemediate'),
+    indicator('203.0.113.20', '203.0.113.20', 'IpAddress', 'Block'),
+  ]
+
+  const first = buildDefenderCsv({ indicators: buildIndicators() })
+  const second = buildDefenderCsv({ indicators: buildIndicators() })
+
+  assert.equal(first, second)
 })
 
 test('downloadDefenderCsv uses the fixed filename and keeps the BOM exactly once', () => {
