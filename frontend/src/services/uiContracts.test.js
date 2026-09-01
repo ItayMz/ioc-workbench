@@ -850,6 +850,44 @@ test('Campaign Name and Default Category remain in the Defender export settings 
   assert.equal(source.includes('options={DEFENDER_CATEGORY_OPTIONS}'), true)
 })
 
+test('Defender export reads the live Default Category selection, not a snapshot frozen at analysis time (regression)', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const exportStart = source.indexOf('const handleDefenderExport')
+  const exportEnd = source.indexOf('\n  }', source.indexOf('downloadDefenderCsv({', exportStart))
+  assert.notEqual(exportStart, -1)
+  const exportBody = source.slice(exportStart, exportEnd)
+
+  // Category must be read from the live `defaultCategory` state (the same state the analyst's
+  // Default Category dropdown writes to), not from `payload.defaultCategory` - the latter is a
+  // snapshot captured once at analysis time via lastSuccessfulParsePayload and never refreshed
+  // by a later Default Category change, which was the root cause of the stale-export bug.
+  assert.equal(exportBody.includes('defaultCategory: normalizeDefaultCategory(defaultCategory)'), true)
+  assert.equal(exportBody.includes('payload.defaultCategory'), false)
+})
+
+test('Defender export reads the live Campaign Name selection, not a snapshot frozen at analysis time (regression)', () => {
+  const source = readFileSync(appPath, 'utf8')
+
+  const exportStart = source.indexOf('const handleDefenderExport')
+  const exportEnd = source.indexOf('\n  }', source.indexOf('downloadDefenderCsv({', exportStart))
+  assert.notEqual(exportStart, -1)
+  const exportBody = source.slice(exportStart, exportEnd)
+
+  // Campaign Name must be read from the live `campaignName` state (the same state the analyst's
+  // Campaign Name field writes to), not from `payload.campaignName` - the latter is a snapshot
+  // captured once at analysis time and never refreshed by a later edit. Row-level file-provided
+  // campaign names still take priority over this value - see buildDefenderCsv's own precedence,
+  // covered by defenderCsv.test.js.
+  assert.equal(exportBody.includes('campaignName: campaignName || null'), true)
+  assert.equal(exportBody.includes('payload.campaignName'), false)
+
+  // iocMetadata (which carries the row-level file-provided campaign names) must stay tied to the
+  // actual analyzed payload, not swapped for some other live/current value - it must correspond
+  // exactly to the indicators being exported.
+  assert.equal(exportBody.includes('iocMetadata: payload.iocMetadata'), true)
+})
+
 test('Clear button is quiet at rest and strengthens on hover, focus, and active', () => {
   const cssSource = readFileSync(appStylesPath, 'utf8')
 

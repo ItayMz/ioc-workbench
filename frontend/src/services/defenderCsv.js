@@ -197,7 +197,11 @@ export function buildDefenderCsv({
 
     const metadataBucket = getMetadataBucket(indicator, lookup)
     const rowCategory = bestValue(metadataBucket.categories)
-    const campaignForRow = manualCampaignName || bestValue(metadataBucket.campaignNames) || detectedCampaignName
+    // A campaign name that came from the row's own source file is authoritative - it must not be
+    // overwritten by a later change to the manual/UI Campaign Name field. Only rows with no
+    // file-provided campaign name fall back to the manual value, then to the batch-wide detected
+    // value.
+    const campaignForRow = bestValue(metadataBucket.campaignNames) || manualCampaignName || detectedCampaignName
     const category = normalizeCategory(rowCategory || defaultCategory)
 
     rowDescriptors.push({ indicator, campaignForRow, category })

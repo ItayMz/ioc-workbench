@@ -509,6 +509,145 @@ test('Repeated generation from the same logical IOC set produces the same row or
   assert.equal(first, second)
 })
 
+// ==================================================
+// Default Category is read fresh on every export call (bug: App.jsx previously passed a
+// frozen category snapshot from analysis time instead of the analyst's current selection)
+// ==================================================
+
+test('An unaltered Default Category exports exactly the same Category value as before', () => {
+  const csv = buildDefenderCsv({
+    indicators: [indicator('evil.example', 'evil.example', 'DomainName', 'Block')],
+    defaultCategory: 'Malware',
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+  assert.equal(rows[0][9], 'Malware')
+})
+
+test('A manually changed Default Category is reflected in every exported row Category column', () => {
+  const csv = buildDefenderCsv({
+    indicators: [
+      indicator('evil.example', 'evil.example', 'DomainName', 'Block'),
+      indicator('9.9.9.9', '9.9.9.9', 'IpAddress', 'Block'),
+    ],
+    defaultCategory: 'Ransomware',
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+  assert.ok(rows.length > 0)
+  for (const row of rows) {
+    assert.equal(row[9], 'Ransomware')
+  }
+})
+
+test('Each build call independently honors whatever Default Category it is given - no cross-call staleness', () => {
+  const indicators = [indicator('evil.example', 'evil.example', 'DomainName', 'Block')]
+
+  const first = buildDefenderCsv({ indicators, defaultCategory: 'Malware' })
+  const second = buildDefenderCsv({ indicators, defaultCategory: 'Ransomware' })
+  const third = buildDefenderCsv({ indicators, defaultCategory: 'CommandAndControl' })
+
+  assert.equal(parseCsvRows(stripBom(first)).slice(1)[0][9], 'Malware')
+  assert.equal(parseCsvRows(stripBom(second)).slice(1)[0][9], 'Ransomware')
+  assert.equal(parseCsvRows(stripBom(third)).slice(1)[0][9], 'CommandAndControl')
+
+  // The first/second calls did not leave any residue that would leak into a later call - the
+  // third call's result reflects only the category it was given, matching the second export's
+  // shape byte-for-byte except for the Category column.
+  const secondRows = parseCsvRows(stripBom(second))
+  const thirdRows = parseCsvRows(stripBom(third))
+  for (let index = 0; index < secondRows.length; index += 1) {
+    for (let column = 0; column < secondRows[index].length; column += 1) {
+      if (column === 9) {
+        continue
+      }
+      assert.equal(thirdRows[index][column], secondRows[index][column])
+    }
+  }
+})
+
+test('A row-level category from CSV metadata still takes priority over Default Category (unchanged priority)', () => {
+  const csv = buildDefenderCsv({
+    indicators: [indicator('evil.example', 'evil.example', 'DomainName', 'Block')],
+    defaultCategory: 'Malware',
+    iocMetadata: [{ value: 'evil.example', campaignName: null, category: 'Ransomware', sourceFile: 'a.csv' }],
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+  assert.equal(rows[0][9], 'Ransomware')
+})
+
+// ==================================================
+// Campaign Name precedence: file/row metadata (when present) beats the live manual UI value,
+// which beats the batch-wide detected value (bug: manual value previously always won, even over
+// a row's own file-provided campaign name)
+// ==================================================
+
+test('A. Manual/text-only indicators (no file campaign metadata) use whatever Campaign Name they are given, including a value changed after analysis', () => {
+  const csv = buildDefenderCsv({
+    indicators: [indicator('evil.example', 'evil.example', 'DomainName', 'Block')],
+    campaignName: 'Campaign-B',
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+  assert.equal(rows[0][5], 'Campaign-B IOC')
+  assert.equal(rows[0][6], 'Indicators associated with Campaign-B.')
+})
+
+test('B. A row-level Campaign Name from file metadata is authoritative and is not overwritten by the manual Campaign Name', () => {
+  const csv = buildDefenderCsv({
+    indicators: [indicator('evil.example', 'evil.example', 'DomainName', 'Block')],
+    campaignName: 'Campaign-B',
+    iocMetadata: [{ value: 'evil.example', campaignName: 'Campaign-A', category: null, sourceFile: 'a.csv' }],
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+  assert.equal(rows[0][5], 'Campaign-A IOC')
+  assert.equal(rows[0][6], 'Indicators associated with Campaign-A.')
+})
+
+test('C. Mixed source: a file-derived row keeps its own Campaign Name while a row with no file metadata uses the live Campaign Name', () => {
+  const csv = buildDefenderCsv({
+    indicators: [
+      indicator('file-derived.example', 'file-derived.example', 'DomainName', 'Block'),
+      indicator('manual-only.example', 'manual-only.example', 'DomainName', 'Block'),
+    ],
+    campaignName: 'Campaign-B',
+    iocMetadata: [{ value: 'file-derived.example', campaignName: 'Campaign-A', category: null, sourceFile: 'a.csv' }],
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+  const byValue = Object.fromEntries(rows.map((row) => [row[1], row]))
+  assert.equal(byValue['file-derived.example'][5], 'Campaign-A IOC')
+  assert.equal(byValue['manual-only.example'][5], 'Campaign-B IOC')
+})
+
+test('D. Rows from different files retain their own distinct Campaign Names independently, none globally overwritten', () => {
+  const csv = buildDefenderCsv({
+    indicators: [
+      indicator('from-first.example', 'from-first.example', 'DomainName', 'Block'),
+      indicator('from-second.example', 'from-second.example', 'DomainName', 'Block'),
+      indicator('from-third.example', 'from-third.example', 'DomainName', 'Block'),
+    ],
+    iocMetadata: [
+      { value: 'from-first.example', campaignName: 'Campaign-A', category: null, sourceFile: 'first.csv' },
+      { value: 'from-second.example', campaignName: 'Campaign-B', category: null, sourceFile: 'second.csv' },
+      { value: 'from-third.example', campaignName: 'Campaign-C', category: null, sourceFile: 'third.csv' },
+    ],
+  })
+  const rows = parseCsvRows(stripBom(csv)).slice(1)
+  const byValue = Object.fromEntries(rows.map((row) => [row[1], row]))
+  assert.equal(byValue['from-first.example'][5], 'Campaign-A IOC')
+  assert.equal(byValue['from-second.example'][5], 'Campaign-B IOC')
+  assert.equal(byValue['from-third.example'][5], 'Campaign-C IOC')
+})
+
+test('E. Repeated UI changes: each call independently honors whatever Campaign Name it is given for non-file rows - no cross-call staleness', () => {
+  const indicators = [indicator('evil.example', 'evil.example', 'DomainName', 'Block')]
+
+  const first = buildDefenderCsv({ indicators, campaignName: 'Campaign-A' })
+  const second = buildDefenderCsv({ indicators, campaignName: 'Campaign-B' })
+  const third = buildDefenderCsv({ indicators, campaignName: 'Campaign-C' })
+
+  assert.equal(parseCsvRows(stripBom(first)).slice(1)[0][5], 'Campaign-A IOC')
+  assert.equal(parseCsvRows(stripBom(second)).slice(1)[0][5], 'Campaign-B IOC')
+  assert.equal(parseCsvRows(stripBom(third)).slice(1)[0][5], 'Campaign-C IOC')
+})
+
 test('downloadDefenderCsv uses the fixed filename and keeps the BOM exactly once', () => {
   withDownloadMocks((getResult) => {
     const exported = downloadDefenderCsv(getFixtureInput(fixtures.cases[0]))

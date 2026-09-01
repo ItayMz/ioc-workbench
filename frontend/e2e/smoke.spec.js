@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 
 // A small, meaningful smoke suite over the single most important user journey: paste IOCs,
 // analyze them, switch workflows, and clear. Deliberately NOT exhaustive - see README for the
@@ -107,4 +108,109 @@ test('paste, analyze, switch workflows, and clear - the core analyst workflow', 
     expect(failedRequests, `Failed network requests: ${failedRequests.join('; ')}`).toEqual([])
     expect(consoleErrors, `Console errors: ${consoleErrors.join('; ')}`).toEqual([])
   })
+})
+
+// Regression test for a bug where a Default Category change made AFTER Analyze was silently
+// ignored by the Defender CSV export - the export kept using whatever category was selected at
+// analysis time. See useExpirationPolicy-style App.jsx wiring: the fix reads the live
+// `defaultCategory` state at export time instead of a frozen analysis-time payload snapshot.
+test('changing Default Category after analysis is reflected in the exported Defender CSV', async ({ page }) => {
+  await page.goto('/')
+  const analyzeButton = page.getByRole('button', { name: 'Analyze IOCs' })
+  await expect(analyzeButton).toBeEnabled({ timeout: 15_000 })
+
+  await page.getByPlaceholder('Paste IOC text here').fill('evil-example.com')
+  await analyzeButton.click()
+  await expect(page.getByRole('heading', { name: 'Detected Indicators' })).toBeVisible()
+
+  // Default Category defaults to Malware - change it to a different value AFTER the analysis
+  // already ran, which is exactly the sequence the bug required to reproduce.
+  const categorySelect = page.getByRole('combobox', { name: 'Default Category' })
+  await expect(categorySelect).toHaveText('Malware')
+  await categorySelect.click()
+  await page.getByRole('option', { name: 'Ransomware' }).click()
+  await expect(categorySelect).toHaveText('Ransomware')
+
+  const downloadPromise = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export Defender CSV' }).first().click()
+  const download = await downloadPromise
+
+  const downloadPath = await download.path()
+  const csvContent = readFileSync(downloadPath, 'utf8')
+  const [, dataLine] = csvContent.split(/\r\n|\n/)
+  const columns = dataLine.split(',')
+
+  // Category is column index 9 (IndicatorType, IndicatorValue, ExpirationTime, Action, Severity,
+  // Title, Description, RecommendedActions, RbacGroups, Category, ...).
+  expect(columns[9]).toBe('Ransomware')
+  expect(csvContent).not.toContain(',Malware,')
+})
+
+// Regression test for the adjacent Campaign Name bug: manually-pasted/text indicators have no
+// file-provided campaign name, so they must always use whatever Campaign Name is currently
+// selected in the UI at export time - not a value frozen at analysis time.
+test('changing Campaign Name after analysis is reflected in the exported Defender CSV for manually-entered indicators', async ({ page }) => {
+  await page.goto('/')
+  const analyzeButton = page.getByRole('button', { name: 'Analyze IOCs' })
+  await expect(analyzeButton).toBeEnabled({ timeout: 15_000 })
+
+  const campaignNameInput = page.getByLabel('Campaign name')
+  await campaignNameInput.fill('Campaign-A')
+
+  await page.getByPlaceholder('Paste IOC text here').fill('manual-example.com')
+  await analyzeButton.click()
+  await expect(page.getByRole('heading', { name: 'Detected Indicators' })).toBeVisible()
+
+  // Change Campaign Name AFTER analysis already ran.
+  await campaignNameInput.fill('Campaign-B')
+
+  const downloadPromise = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export Defender CSV' }).first().click()
+  const download = await downloadPromise
+
+  const csvContent = readFileSync(await download.path(), 'utf8')
+  const [, dataLine] = csvContent.split(/\r\n|\n/)
+  const columns = dataLine.split(',')
+
+  // Title is column index 5, Description is column index 6.
+  expect(columns[5]).toBe('Campaign-B IOC')
+  expect(columns[6]).toBe('Indicators associated with Campaign-B.')
+  expect(csvContent).not.toContain('Campaign-A')
+})
+
+// Regression test for the same bug's file-metadata side: a row-level Campaign Name that came
+// from the uploaded file's own event_info column is authoritative and must survive a later
+// change to the global Campaign Name field in the UI.
+test('a file-provided Campaign Name is preserved in the exported Defender CSV even after the UI Campaign Name is changed', async ({ page }) => {
+  await page.goto('/')
+  const analyzeButton = page.getByRole('button', { name: 'Analyze IOCs' })
+  await expect(analyzeButton).toBeEnabled({ timeout: 15_000 })
+
+  const csvUpload = 'type,value,event_info\ndomain,file-example.com,Campaign-A\n'
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'campaign-a.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(csvUpload, 'utf8'),
+  })
+  await expect(page.getByText('campaign-a.csv')).toBeVisible()
+
+  // Change the global Campaign Name in the UI BEFORE analysis - the file's own event_info value
+  // must still win for this row once exported.
+  await page.getByLabel('Campaign name').fill('Campaign-B')
+
+  await analyzeButton.click()
+  await expect(page.getByRole('heading', { name: 'Detected Indicators' })).toBeVisible()
+
+  const downloadPromise = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export Defender CSV' }).first().click()
+  const download = await downloadPromise
+
+  const csvContent = readFileSync(await download.path(), 'utf8')
+  const [, dataLine] = csvContent.split(/\r\n|\n/)
+  const columns = dataLine.split(',')
+
+  expect(columns[1]).toBe('file-example.com')
+  expect(columns[5]).toBe('Campaign-A IOC')
+  expect(columns[6]).toBe('Indicators associated with Campaign-A.')
+  expect(csvContent).not.toContain('Campaign-B')
 })

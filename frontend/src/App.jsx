@@ -535,9 +535,17 @@ function App() {
     try {
       const exported = downloadDefenderCsv({
         indicators: blockingEligibleIndicators,
+        // iocMetadata stays tied to the analysis that actually ran (payload) - it carries each
+        // row's own file-provided campaign name/category, and buildDefenderCsv gives that row
+        // data priority over the manual/live values below, so it must correspond to the same
+        // indicators being exported, not whatever files happen to be queued right now.
         iocMetadata: payload.iocMetadata,
-        campaignName: payload.campaignName,
-        defaultCategory: payload.defaultCategory,
+        // Campaign Name and Category are live analyst overrides, not snapshots of what was
+        // selected at analysis time - read current state so a post-analysis change is reflected
+        // in the export. (Rows with their own file-provided campaign name still win - see
+        // buildDefenderCsv.)
+        campaignName: campaignName || null,
+        defaultCategory: normalizeDefaultCategory(defaultCategory),
         expirationTime: resolveDefenderExpirationTime,
       })
 
