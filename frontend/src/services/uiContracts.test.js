@@ -1651,18 +1651,6 @@ test('Best Practice export resolution uses a per-row/per-type resolver from expi
 // Best Practice helper text (UX refinement 1)
 // ==================================================
 
-test('BEST_PRACTICE_EXPIRATION_HELPER_TEXT exists with the exact required copy (no redundant "Best Practice" repetition)', () => {
-  const source = readFileSync(exportExpirationPath, 'utf8')
-
-  assert.equal(
-    source.includes("export const BEST_PRACTICE_EXPIRATION_HELPER_TEXT = 'Automatically applies the recommended expiration based on IOC type.'"),
-    true,
-  )
-  // The selected value directly above the helper already says "Best Practice" - the helper copy
-  // itself must not repeat that phrase.
-  assert.equal(source.includes('Best Practice automatically applies'), false)
-})
-
 test('Compact Export Settings labels (Campaign name, Default Category, Expiration, Severity) share one consistent label-column class in both workflows', () => {
   const source = readFileSync(controlPanelPath, 'utf8')
 
@@ -1706,16 +1694,6 @@ test('setting-row-label CSS gives the compact rows a shared label-column width, 
   assert.equal(controlPanelSource.includes('field-label setting-row-label analysis-options-label'), false)
 })
 
-test('The Best Practice helper note is indented to align under the Expiration control, not styled as an unrelated full-width paragraph', () => {
-  const cssSource = readFileSync(appStylesPath, 'utf8')
-
-  const ruleStart = cssSource.indexOf('.expiration-best-practice-note {')
-  const ruleEnd = cssSource.indexOf('}', ruleStart)
-  const rule = cssSource.slice(ruleStart, ruleEnd)
-
-  assert.equal(/margin:\s*0\.35rem 0 0 10rem;/.test(rule), true)
-})
-
 test('CrowdStrike Include-domains explanatory copy visually belongs to its toggle (tight gap, muted, smaller than the field label)', () => {
   const cssSource = readFileSync(appStylesPath, 'utf8')
 
@@ -1747,55 +1725,6 @@ test('No app CSS targets the native date-input calendar popup, weekend coloring,
   assert.notEqual(iconRuleStart, -1)
   const iconRuleEnd = cssSource.indexOf('}', iconRuleStart)
   assert.equal(cssSource.slice(iconRuleStart, iconRuleEnd).includes('color:'), false)
-})
-
-test('The Best Practice helper note is rendered by one shared BestPracticeExpirationNote helper, used in both the Defender and CrowdStrike Expiration UI', () => {
-  const source = readFileSync(controlPanelPath, 'utf8')
-
-  assert.equal(source.includes('BEST_PRACTICE_EXPIRATION_HELPER_TEXT'), true)
-  assert.equal(source.includes('function BestPracticeExpirationNote({ expirationMode })'), true)
-  assert.equal(source.includes('className="muted expiration-best-practice-note"'), true)
-
-  // Rendered exactly twice - once per workflow's Expiration control - reusing the same component
-  // rather than duplicating the condition/copy.
-  assert.equal((source.match(/<BestPracticeExpirationNote expirationMode=\{expirationMode\} \/>/g) || []).length, 2)
-
-  // Never a new card/banner - it uses the existing "muted" helper-text style, like the Lookback
-  // and CrowdStrike-domain-export notes it sits alongside.
-  assert.equal(source.includes('expiration-best-practice-note-card'), false)
-  assert.equal(source.includes('expiration-best-practice-banner'), false)
-})
-
-test('The Best Practice helper note shows only when expirationMode === BEST_PRACTICE, never for Never expires or Expires on date', () => {
-  const source = readFileSync(controlPanelPath, 'utf8')
-
-  const helperStart = source.indexOf('function BestPracticeExpirationNote({ expirationMode })')
-  const helperEnd = source.indexOf('\n}', helperStart)
-  const helperBody = source.slice(helperStart, helperEnd)
-
-  assert.equal(helperBody.includes('if (expirationMode !== EXPIRATION_MODE.BEST_PRACTICE) {'), true)
-  assert.equal(helperBody.includes('return null'), true)
-  // A single guard clause, not a per-mode branch - Never/Expires-on-date are both simply "not
-  // Best Practice" and fall through to the same null.
-  assert.equal(helperBody.includes('EXPIRATION_MODE.NEVER'), false)
-  assert.equal(helperBody.includes('EXPIRATION_MODE.EXPIRES_ON_DATE'), false)
-})
-
-test('The Best Practice helper note is placed immediately after its Expiration control in both workflows', () => {
-  const source = readFileSync(controlPanelPath, 'utf8')
-
-  const defenderExpirationRowEnd = source.indexOf('</div>', source.indexOf('htmlFor="defenderExpirationMode"'))
-  const defenderNoteIndex = source.indexOf('<BestPracticeExpirationNote', defenderExpirationRowEnd)
-  assert.notEqual(defenderNoteIndex, -1)
-  assert.ok(defenderNoteIndex - defenderExpirationRowEnd < 60, 'Defender helper note must be immediately adjacent to the Expiration control')
-
-  const crowdStrikeExpirationRowEnd = source.indexOf('</div>', source.indexOf('htmlFor="crowdstrikeExpirationMode"'))
-  const crowdStrikeNoteIndex = source.indexOf('<BestPracticeExpirationNote', crowdStrikeExpirationRowEnd)
-  assert.notEqual(crowdStrikeNoteIndex, -1)
-  assert.ok(crowdStrikeNoteIndex - crowdStrikeExpirationRowEnd < 60, 'CrowdStrike helper note must be immediately adjacent to the Expiration control')
-
-  // The native date-input UI itself is untouched.
-  assert.equal((source.match(/type="date"/g) || []).length, 2)
 })
 
 // ==================================================

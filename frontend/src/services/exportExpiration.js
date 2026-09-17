@@ -12,8 +12,6 @@ export const EXPIRATION_MODE_OPTIONS = [
 
 export const EXPIRATION_EXPORT_BLOCKED_MESSAGE = 'Select a valid future expiration date, or choose Never expires.'
 
-export const BEST_PRACTICE_EXPIRATION_HELPER_TEXT = 'Automatically applies the recommended expiration based on IOC type.'
-
 const DATE_STRING_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
 
 const MONTH_ABBREVIATIONS = [

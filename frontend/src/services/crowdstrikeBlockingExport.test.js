@@ -11,11 +11,15 @@ import {
   CROWDSTRIKE_DEFAULT_DESCRIPTION,
   CROWDSTRIKE_DEFAULT_SEVERITY,
   exportCrowdStrikeBlockingCsv,
+  exportCrowdStrikeBlockingRetryCsv,
   getCrowdStrikeBlockingEligibleCount,
   getCrowdStrikeBlockingRows,
   getCrowdStrikeTotalDetectedCount,
   normalizeCrowdStrikeSeverity,
 } from './crowdstrikeBlockingExport.js'
+import {
+  analyzeCrowdStrikeDuplicateValues,
+} from './crowdstrikeDuplicateReport.js'
 import { EXPIRATION_MODE, formatCrowdStrikeExpiration } from './exportExpiration.js'
 
 function indicator(indicatorType, refangedValue, valid = true, originalValue = null) {
@@ -587,4 +591,131 @@ test('Repeated generation from the same logical IOC set produces the same row or
   const second = getCrowdStrikeBlockingRows(buildIndicators(), { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
 
   assert.deepEqual(first.map((row) => [row.type, row.value]), second.map((row) => [row.type, row.value]))
+})
+
+// ==================================================
+// Duplicate-cleanup retry export (reuses this same CSV builder/downloader)
+// ==================================================
+
+test('exportCrowdStrikeBlockingCsv also returns the exact logical rows it exported, for the duplicate-cleanup snapshot', () => {
+  withDownloadMocks(() => {
+    const exported = exportCrowdStrikeBlockingCsv([
+      indicator('FileSha256', 'a'.repeat(64)),
+      indicator('FileMd5', 'b'.repeat(32)),
+    ], { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
+
+    assert.equal(exported.rows.length, 2)
+    assert.deepEqual(exported.rows.map((row) => row.type).sort(), ['md5', 'sha256'])
+  })
+})
+
+test('exportCrowdStrikeBlockingRetryCsv downloads a CSV with the identical schema/header/BOM as the normal export', () => {
+  withDownloadMocks((getResult) => {
+    const rows = getCrowdStrikeBlockingRows([
+      indicator('FileSha256', 'a'.repeat(64)),
+      indicator('IpAddress', '10.0.0.1'),
+    ], { severity: 'high', description: CROWDSTRIKE_DEFAULT_DESCRIPTION })
+
+    const retryExported = exportCrowdStrikeBlockingRetryCsv(rows)
+    const result = getResult()
+    const expectedHeader = CROWDSTRIKE_BLOCKING_CSV_COLUMNS.join(',')
+
+    assert.equal(retryExported.filename, 'crowdstrike-iocs-retry.csv')
+    assert.equal(retryExported.count, 2)
+    assert.equal(result.payload.startsWith(`\uFEFF${expectedHeader}\n`), true)
+  })
+})
+
+test('exportCrowdStrikeBlockingRetryCsv returns null and downloads nothing for an empty row set', () => {
+  withDownloadMocks((getResult) => {
+    const result = exportCrowdStrikeBlockingRetryCsv([])
+    assert.equal(result, null)
+    assert.equal(getResult().clicked, false)
+  })
+})
+
+test('exportCrowdStrikeBlockingRetryCsv preserves each row exactly (action/severity/description/platforms/expiration/applied_globally untouched)', () => {
+  withDownloadMocks((getResult) => {
+    const rows = getCrowdStrikeBlockingRows([
+      indicator('FileMd5', 'c'.repeat(32)),
+    ], { severity: 'medium', description: 'Retry description', expiration: '30 Nov 26 23:59 UTC' })
+
+    exportCrowdStrikeBlockingRetryCsv(rows)
+    const result = getResult()
+    const dataLine = result.payload.split('\n')[1]
+
+    assert.equal(dataLine, ['md5', 'c'.repeat(32), 'prevent', 'medium', 'Retry description', '"windows,mac,linux"', '30 Nov 26 23:59 UTC', 'TRUE'].join(','))
+  })
+})
+
+// Full duplicate-cleanup regression: the retry export must reflect the ORIGINAL export's
+// Severity/Description/Expiration snapshot even after the analyst changes those settings in the
+// UI before pasting the Error Report and retrying - see App.jsx's crowdStrikeExportSnapshot,
+// which is captured once at export time and never re-derived from live settings.
+test('retry export preserves the ORIGINAL export snapshot (type/value/action/severity/description/platforms/expiration/applied_globally) even after settings change and one row is removed as a confirmed duplicate, with column order/BOM identical and remaining-row order preserved', () => {
+  withDownloadMocks((getResult) => {
+    const indicators = [
+      indicator('FileMd5', 'a'.repeat(32)),
+      indicator('FileSha256', 'b'.repeat(64)),
+      indicator('IpAddress', '10.0.0.1'),
+    ]
+
+    // 1. Original export with one set of settings - this becomes the snapshot (mirrors
+    // App.jsx: setCrowdStrikeExportSnapshot({ rows: exported.rows })).
+    const originalExported = exportCrowdStrikeBlockingCsv(indicators, {
+      severity: 'high',
+      description: 'Original description',
+      expiration: '30 Nov 26 23:59 UTC',
+    })
+    const snapshotRows = originalExported.rows
+
+    // 3. The analyst changes Severity/Description/Expiration in the UI afterward. A fresh export
+    // right now would use these new values - but the retry below must NOT.
+    const changedSettingsRows = getCrowdStrikeBlockingRows(indicators, {
+      severity: 'medium',
+      description: 'Changed description',
+      expiration: '31 Dec 26 23:59 UTC',
+    })
+    assert.notDeepEqual(changedSettingsRows, snapshotRows)
+
+    // 4. Paste just the indicator value (no explicit Duplicate type/value message, no row
+    // numbers) confirming exactly one duplicate (the MD5) and analyze it against the ORIGINAL
+    // snapshot, per the documented workflow.
+    const analysis = analyzeCrowdStrikeDuplicateValues('a'.repeat(32), snapshotRows)
+    assert.equal(analysis.matchedCount, 1)
+    assert.equal(analysis.remainingRows.length, 2)
+
+    // 5. Retry export from the snapshot-derived remaining rows.
+    const retryExported = exportCrowdStrikeBlockingRetryCsv(analysis.remainingRows)
+    const retryResult = getResult()
+
+    const expectedHeader = CROWDSTRIKE_BLOCKING_CSV_COLUMNS.join(',')
+    assert.equal(retryResult.payload.startsWith(`\uFEFF${expectedHeader}\n`), true)
+
+    const retryLines = retryResult.payload.replace(/^\uFEFF/, '').trim().split('\n')
+    assert.equal(retryLines.length, 3) // header + 2 remaining rows
+    assert.equal(retryExported.count, 2)
+
+    // Only the confirmed MD5 duplicate is gone; the sha256/ipv4 rows survive with their
+    // ORIGINAL (not changed) severity/description/expiration, and in their original sorted order.
+    assert.equal(retryLines.some((line) => line.includes('a'.repeat(32))), false)
+    assert.deepEqual(
+      retryLines.slice(1).map((line) => line.split(',')[0]),
+      snapshotRows.filter((row) => row.type !== 'md5').map((row) => row.type),
+    )
+    for (const line of retryLines.slice(1)) {
+      assert.equal(line.includes('Original description'), true)
+      assert.equal(line.includes('high'), true)
+      assert.equal(line.includes('30 Nov 26 23:59 UTC'), true)
+      assert.equal(line.includes('Changed description'), false)
+      assert.equal(line.includes('medium'), false)
+      assert.equal(line.includes('31 Dec 26 23:59 UTC'), false)
+    }
+
+    // Column order/schema identical between the normal export CSV and the retry CSV.
+    const originalHeaderLine = originalExported.rows.length
+      ? buildCrowdStrikeBlockingCsv(indicators, { severity: 'high', description: 'Original description', expiration: '30 Nov 26 23:59 UTC' }).csv.split('\n')[0]
+      : null
+    assert.equal(originalHeaderLine, expectedHeader)
+  })
 })

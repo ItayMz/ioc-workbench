@@ -20,6 +20,7 @@ export const CROWDSTRIKE_BLOCKING_FIXED_APPLIED_GLOBALLY = 'TRUE'
 export const CROWDSTRIKE_DEFAULT_SEVERITY = 'high'
 export const CROWDSTRIKE_DEFAULT_DESCRIPTION = 'Sent by the customer via email'
 const CROWDSTRIKE_FILENAME_FALLBACK = 'crowdstrike-iocs.csv'
+const CROWDSTRIKE_RETRY_FILENAME_FALLBACK = 'crowdstrike-iocs-retry.csv'
 
 const SEVERITY_VALUES = new Set(['high', 'medium'])
 
@@ -68,8 +69,12 @@ function getIndicatorValue(indicator) {
   return String(indicator?.refanged_value || indicator?.original_value || '').trim()
 }
 
-function normalizeForDedupe(value) {
-  return value.toLowerCase()
+// Exported so the CrowdStrike duplicate-report matcher (crowdstrikeDuplicateReport.js) can
+// compare a snapshot row's value against a parsed report entry using the exact same rule this
+// exporter already uses for its own within-export dedupe - one canonical value-normalization
+// rule, not a second competing one.
+export function normalizeCrowdStrikeExportValue(value) {
+  return String(value || '').trim().toLowerCase()
 }
 
 function sanitizeUserCsvField(value) {
@@ -128,7 +133,7 @@ export function getCrowdStrikeBlockingRows(indicators, { severity, description, 
       continue
     }
 
-    const dedupeKey = `${type}::${normalizeForDedupe(value)}`
+    const dedupeKey = `${type}::${normalizeCrowdStrikeExportValue(value)}`
     if (seen.has(dedupeKey)) {
       continue
     }
@@ -199,5 +204,27 @@ export function exportCrowdStrikeBlockingCsv(indicators, {
   return {
     filename,
     count: exportData.rows.length,
+    // Retained so a later duplicate-cleanup retry (crowdstrikeDuplicateReport.js) can operate on
+    // the exact logical rows this export produced, without re-deriving them from indicators again.
+    rows: exportData.rows,
+  }
+}
+
+// Re-exports the CSV-only half of the normal export path for a retry export: the caller supplies
+// an already-filtered array of rows (the last export's snapshot rows minus confirmed CrowdStrike
+// duplicates) instead of raw indicators, but the CSV schema/columns/BOM handling are identical -
+// this is the same buildCsv()/downloadCsvContent() used by exportCrowdStrikeBlockingCsv above, not
+// a second CSV generator.
+export function exportCrowdStrikeBlockingRetryCsv(rows) {
+  if (!rows || !rows.length) {
+    return null
+  }
+
+  const filename = CROWDSTRIKE_RETRY_FILENAME_FALLBACK
+  downloadCsvContent(buildCsv(rows), filename, { includeUtf8Bom: true })
+
+  return {
+    filename,
+    count: rows.length,
   }
 }

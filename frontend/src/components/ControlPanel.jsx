@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFENDER_CATEGORY_OPTIONS } from '../services/defenderCategories.js'
 import {
-  BEST_PRACTICE_EXPIRATION_HELPER_TEXT,
   EXPIRATION_MODE,
   EXPIRATION_MODE_OPTIONS,
   getMinimumExpirationDate,
@@ -10,17 +9,6 @@ import { BEST_PRACTICE_SUMMARY_ROWS } from '../services/expirationPolicy.js'
 import { WORKFLOW_MODE } from '../services/workflowMode.js'
 import Icon from './Icon.jsx'
 import ThemedSelect from './ThemedSelect.jsx'
-
-// Shared between the Defender and CrowdStrike Expiration controls so the condition and copy
-// can never drift apart between the two workflows - the underlying expirationMode is one shared
-// state (see App.jsx), so this note is identical wherever it renders.
-function BestPracticeExpirationNote({ expirationMode }) {
-  if (expirationMode !== EXPIRATION_MODE.BEST_PRACTICE) {
-    return null
-  }
-
-  return <p className="muted expiration-best-practice-note">{BEST_PRACTICE_EXPIRATION_HELPER_TEXT}</p>
-}
 
 // Small hover/focus info tooltip shown next to the Expiration control when Best Practice is
 // selected. Reveals via CSS (:hover / :focus-within), so it never steals focus from or interferes
@@ -105,6 +93,8 @@ function ControlPanel({
   expirationDate,
   onExpirationModeChange,
   onExpirationDateChange,
+  crowdStrikeDuplicateCleanupAvailable,
+  onOpenCrowdStrikeDuplicateCleanup,
 }) {
   const uploadRef = useRef(null)
   const [isDragOver, setIsDragOver] = useState(false)
@@ -320,39 +310,48 @@ function ControlPanel({
       )}
 
       {showDefenderControls && (
-        <>
-          <div className="control-row analysis-option-row">
-            <label className="field-label setting-row-label" htmlFor="defenderExpirationMode">Expiration</label>
-            <ThemedSelect
-              id="defenderExpirationMode"
-              label="Expiration"
-              value={expirationMode}
-              onValueChange={onExpirationModeChange}
+        <div className="control-row analysis-option-row">
+          <label className="field-label setting-row-label" htmlFor="defenderExpirationMode">Expiration</label>
+          <ThemedSelect
+            id="defenderExpirationMode"
+            label="Expiration"
+            value={expirationMode}
+            onValueChange={onExpirationModeChange}
+            disabled={isProcessingInputs}
+            options={EXPIRATION_MODE_OPTIONS}
+          />
+          <BestPracticeInfoTooltip expirationMode={expirationMode} />
+          {expirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
+            <input
+              type="date"
+              className="expiration-date-input"
+              value={expirationDate}
+              min={minExpirationDate}
+              onChange={(event) => onExpirationDateChange(event.target.value)}
               disabled={isProcessingInputs}
-              options={EXPIRATION_MODE_OPTIONS}
+              aria-label="Defender expiration date"
             />
-            <BestPracticeInfoTooltip expirationMode={expirationMode} />
-            {expirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
-              <input
-                type="date"
-                className="expiration-date-input"
-                value={expirationDate}
-                min={minExpirationDate}
-                onChange={(event) => onExpirationDateChange(event.target.value)}
-                disabled={isProcessingInputs}
-                aria-label="Defender expiration date"
-              />
-            )}
-          </div>
-          <BestPracticeExpirationNote expirationMode={expirationMode} />
-        </>
+          )}
+        </div>
       )}
 
       {!showDefenderControls && (
         <>
+          <div className="crowdstrike-duplicate-cleanup-trigger-row">
+            <button
+              type="button"
+              className="footer-link-button crowdstrike-duplicate-cleanup-trigger"
+              onClick={onOpenCrowdStrikeDuplicateCleanup}
+              disabled={!crowdStrikeDuplicateCleanupAvailable}
+              title={crowdStrikeDuplicateCleanupAvailable ? undefined : 'Export a CrowdStrike CSV first to enable duplicate cleanup.'}
+            >
+              Having duplicate indicator errors? <strong>Clean &amp; re-export</strong>
+            </button>
+          </div>
+
           <div className="info-message crowdstrike-import-guidance-note" role="status" aria-live="polite">
             <p className="crowdstrike-import-guidance-title">
-              <Icon name="info" className="inline-icon" /> When importing to CrowdStrike, use <strong>Import with metadata</strong>.
+              <Icon name="info" className="inline-icon" /> When importing to CrowdStrike, use <strong>Import with metadata</strong>
             </p>
             <p className="crowdstrike-import-guidance-body">
               Upload the generated CSV using <strong>Import with metadata</strong> to ensure all CSV fields are interpreted and applied correctly.
@@ -397,7 +396,6 @@ function ControlPanel({
               />
             )}
           </div>
-          <BestPracticeExpirationNote expirationMode={expirationMode} />
 
           <div className="control-row control-row-column crowdstrike-description-row">
             <label className="field-label" htmlFor="crowdstrikeDescription">Description</label>

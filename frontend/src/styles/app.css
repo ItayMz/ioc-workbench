@@ -141,9 +141,7 @@ h2 {
    Severity) a shared label column so their controls all begin at the same horizontal position,
    in both Defender and CrowdStrike. Not applied to the Description or Include-domains-toggle
    labels, which use their own row layouts (see .crowdstrike-description-row and
-   .crowdstrike-domain-export-header) and are intentionally not part of this aligned column.
-   .expiration-best-practice-note's margin-left below is kept in sync with this width + the
-   .analysis-option-row gap so the helper text indents under the CONTROL, not the label. */
+   .crowdstrike-domain-export-header) and are intentionally not part of this aligned column. */
 .setting-row-label {
   min-width: 9.5rem;
 }
@@ -807,15 +805,6 @@ button:disabled {
   font-size: 0.86rem;
 }
 
-.expiration-best-practice-note {
-  /* Indented to start under the Expiration CONTROL (not the label): .setting-row-label's
-     min-width (9.5rem) + .analysis-option-row's gap (0.5rem). Kept in sync with those two values
-     intentionally rather than via a CSS variable, since both live in this one stylesheet. */
-  margin: 0.35rem 0 0 10rem;
-  max-width: 68ch;
-  font-size: 0.86rem;
-}
-
 .defender-sweep-queries-empty-state {
   font-size: 0.9rem;
 }
@@ -921,6 +910,69 @@ button:disabled {
   color: var(--muted);
   font-size: 0.84rem;
   line-height: 1.42;
+}
+
+.crowdstrike-duplicate-cleanup-trigger-row {
+  margin-bottom: 0.8rem;
+}
+
+.crowdstrike-duplicate-cleanup-trigger {
+  font-size: 0.86rem;
+}
+
+.crowdstrike-duplicate-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 14, 0.62);
+  backdrop-filter: blur(2px);
+  display: grid;
+  place-items: center;
+  z-index: 25;
+  padding: 1rem;
+}
+
+.crowdstrike-duplicate-dialog {
+  width: min(560px, 100%);
+  max-height: min(80vh, 640px);
+  overflow-y: auto;
+  display: grid;
+  gap: 0.85rem;
+  animation: summary-fade-in 180ms ease-out;
+}
+
+.crowdstrike-duplicate-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.crowdstrike-duplicate-textarea {
+  min-height: 160px;
+}
+
+.crowdstrike-duplicate-analysis p {
+  margin: 0;
+}
+
+.crowdstrike-duplicate-analysis p + p {
+  margin-top: 0.3rem;
+}
+
+.crowdstrike-duplicate-breakdown {
+  margin: 0.3rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.crowdstrike-duplicate-warning {
+  margin-top: 0.3rem;
+  color: #fbbf24;
 }
 
 .crowdstrike-eligibility-note {
@@ -1832,10 +1884,6 @@ button:disabled {
 
   .setting-row-label {
     min-width: 0;
-  }
-
-  .expiration-best-practice-note {
-    margin-left: 0;
   }
 
   .top-header,

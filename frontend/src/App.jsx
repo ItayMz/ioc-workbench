@@ -3,6 +3,7 @@ import AboutDialog from './components/AboutDialog'
 import AdditionalInvestigationCard from './components/AdditionalInvestigationCard'
 import AppFooter from './components/AppFooter'
 import ControlPanel from './components/ControlPanel'
+import CrowdStrikeDuplicateCleanupModal from './components/CrowdStrikeDuplicateCleanupModal'
 import CrowdStrikeResults from './components/CrowdStrikeResults'
 import ErrorBanner from './components/ErrorBanner'
 import ExportSuccessBanner from './components/ExportSuccessBanner'
@@ -53,6 +54,7 @@ import { buildDefenderExportNotice } from './services/defenderExportNotice.js'
 import {
   CROWDSTRIKE_DEFAULT_SEVERITY,
   exportCrowdStrikeBlockingCsv,
+  exportCrowdStrikeBlockingRetryCsv,
   getCrowdStrikeBlockingEligibleCount,
   normalizeCrowdStrikeSeverity,
 } from './services/crowdstrikeBlockingExport.js'
@@ -144,6 +146,10 @@ function App() {
   const [aboutOpen, setAboutOpen] = useState(false)
   const [isControlPanelVisible, setIsControlPanelVisible] = useState(true)
   const [blockingOverrides, setBlockingOverrides] = useState({})
+  // The exact rows from the most recent successful normal CrowdStrike export - the duplicate
+  // cleanup retry operates against this snapshot, never against the live/current UI state.
+  const [crowdStrikeExportSnapshot, setCrowdStrikeExportSnapshot] = useState(null)
+  const [crowdStrikeDuplicateCleanupOpen, setCrowdStrikeDuplicateCleanupOpen] = useState(false)
   const isMountedRef = useRef(true)
   const connectedHideTimerRef = useRef(null)
   const lookbackRefreshInFlightRef = useRef(false)
@@ -589,6 +595,10 @@ function App() {
       return
     }
 
+    // The latest successful normal export becomes the snapshot used for subsequent duplicate
+    // cleanup - any prior snapshot is replaced, never merged.
+    setCrowdStrikeExportSnapshot({ rows: exported.rows })
+
     const excludedCount = countExcludedByInfrastructureGuard(parseResult?.indicators, parseResult?.infrastructure, blockingOverrides)
     showExportSuccessBanner({
       title: 'CrowdStrike IOC CSV exported successfully',
@@ -596,6 +606,21 @@ function App() {
       countLabel: 'indicators exported',
       filename: exported.filename,
       excludedCount,
+    })
+  }
+
+  const handleCrowdStrikeDuplicateRetryExport = (remainingRows) => {
+    const exported = exportCrowdStrikeBlockingRetryCsv(remainingRows)
+    if (!exported) {
+      setErrorMessage('All indicators in the previous export were confirmed duplicates. There is nothing left to re-export.')
+      return
+    }
+
+    showExportSuccessBanner({
+      title: 'CrowdStrike retry IOC CSV exported successfully',
+      count: exported.count,
+      countLabel: 'indicators exported',
+      filename: exported.filename,
     })
   }
 
@@ -650,6 +675,8 @@ function App() {
     setIsExportBannerClosing(false)
     setToast(null)
     setBlockingOverrides({})
+    setCrowdStrikeExportSnapshot(null)
+    setCrowdStrikeDuplicateCleanupOpen(false)
     setClearVersion((current) => current + 1)
   }
 
@@ -972,6 +999,8 @@ function App() {
         expirationDate={expirationDate}
         onExpirationModeChange={setExpirationMode}
         onExpirationDateChange={setExpirationDate}
+        crowdStrikeDuplicateCleanupAvailable={Boolean(crowdStrikeExportSnapshot)}
+        onOpenCrowdStrikeDuplicateCleanup={() => setCrowdStrikeDuplicateCleanupOpen(true)}
       />
 
       <ExportSuccessBanner
@@ -1071,6 +1100,13 @@ function App() {
       <AppFooter onOpenShortcuts={() => setAboutOpen(true)} />
 
       <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+
+      <CrowdStrikeDuplicateCleanupModal
+        open={crowdStrikeDuplicateCleanupOpen}
+        onClose={() => setCrowdStrikeDuplicateCleanupOpen(false)}
+        snapshot={crowdStrikeExportSnapshot}
+        onRetryExport={handleCrowdStrikeDuplicateRetryExport}
+      />
 
       <FloatingExportBar
         visible={showFloatingExportBar}

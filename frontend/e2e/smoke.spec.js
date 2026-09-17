@@ -90,10 +90,10 @@ test('paste, analyze, switch workflows, and clear - the core analyst workflow', 
     await expect(page.getByLabel('Campaign name')).toBeVisible()
   })
 
-  await test.step('7. The Best Practice expiration helper appears where expected', async () => {
-    // Best Practice is the default Expiration mode, so its helper text should already be
+  await test.step('7. The Best Practice expiration info tooltip appears where expected', async () => {
+    // Best Practice is the default Expiration mode, so its info tooltip trigger should already be
     // visible on the (now re-selected) Defender Expiration control without any extra action.
-    await expect(page.getByText('Automatically applies the recommended expiration based on IOC type.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Best Practice expiration details' })).toBeVisible()
   })
 
   await test.step('8. Clear resets the analysis and input', async () => {
@@ -213,4 +213,77 @@ test('a file-provided Campaign Name is preserved in the exported Defender CSV ev
   expect(columns[5]).toBe('Campaign-A IOC')
   expect(columns[6]).toBe('Indicators associated with Campaign-A.')
   expect(csvContent).not.toContain('Campaign-B')
+})
+
+// End-to-end coverage for the CrowdStrike duplicate-cleanup retry workflow: export a normal
+// CrowdStrike CSV, then paste a mix of (1) a full explicit "Duplicate type/value" Warning line
+// and (2) a bare indicator value with NO Warning/Details text at all (the real-world case where
+// the analyst could only select the Indicator Value column, or the final entry's Warning line
+// was cut off from the selection) - both must still be recognized and removed, while a value
+// never part of the export must be reported as unmatched and never removed.
+test('CrowdStrike duplicate cleanup: retry export removes any snapshot value found in the pasted text, even without an explicit Duplicate message', async ({ page }) => {
+  const MD5_VALUE = 'a'.repeat(32)
+  const SHA256_VALUE = 'b'.repeat(64)
+  const UNRELATED_SHA256_VALUE = 'c'.repeat(64)
+  // A generic public IP outside any Infrastructure Guard-recognized CDN/DNS provider range (not
+  // 8.8.8.8/similar, which Infrastructure Guard flags as shared infrastructure and excludes from
+  // the blocking export by default) and outside any reserved/documentation range (which the
+  // backend parser would reject as invalid).
+  const IPV4_VALUE = '41.203.18.5'
+
+  await page.goto('/')
+  const analyzeButton = page.getByRole('button', { name: 'Analyze IOCs' })
+  await expect(analyzeButton).toBeEnabled({ timeout: 15_000 })
+
+  await page.getByRole('button', { name: /CrowdStrike/ }).click()
+
+  const cleanupTrigger = page.getByRole('button', { name: 'Having duplicate indicator errors? Clean & re-export' })
+  await expect(cleanupTrigger).toBeDisabled()
+
+  await page.getByPlaceholder('Paste IOC text here').fill([MD5_VALUE, SHA256_VALUE, IPV4_VALUE].join('\n'))
+  await analyzeButton.click()
+  await expect(page.getByRole('heading', { name: 'Detected Indicators' })).toBeVisible()
+
+  const firstExportDownload = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export CrowdStrike CSV' }).first().click()
+  await firstExportDownload
+
+  await expect(cleanupTrigger).toBeEnabled()
+  await cleanupTrigger.click()
+
+  await expect(page.getByRole('heading', { name: 'Remove CrowdStrike Duplicates' })).toBeVisible()
+
+  // MD5_VALUE arrives via a full explicit Duplicate message; SHA256_VALUE is pasted as a bare
+  // value with no Warning/Details text at all - this is the key regression this feature fixes.
+  // UNRELATED_SHA256_VALUE was never part of the export and must remain unmatched. IPV4_VALUE is
+  // never mentioned in the paste at all and must survive into the retry export.
+  const pastedText = [
+    "Warning: Duplicate type: 'md5' and value: '" + MD5_VALUE + "' combination.",
+    SHA256_VALUE,
+    UNRELATED_SHA256_VALUE,
+  ].join('\n')
+  await page.getByPlaceholder('Paste CrowdStrike error report here...').fill(pastedText)
+  await page.getByRole('button', { name: 'Analyze Report' }).click()
+
+  await expect(page.getByText('3 indicator values detected')).toBeVisible()
+  await expect(page.getByText('2 matched the previous export')).toBeVisible()
+  await expect(page.getByText('1 unmatched')).toBeVisible()
+
+  const retryDownloadPromise = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Re-export without 2 duplicates' }).click()
+  const retryDownload = await retryDownloadPromise
+
+  expect(retryDownload.suggestedFilename()).toBe('crowdstrike-iocs-retry.csv')
+  const retryCsv = readFileSync(await retryDownload.path(), 'utf8')
+  expect(retryCsv).not.toContain(MD5_VALUE)
+  expect(retryCsv).not.toContain(SHA256_VALUE)
+  expect(retryCsv).toContain(IPV4_VALUE)
+
+  // The modal closes itself after a successful retry export.
+  await expect(page.getByRole('heading', { name: 'Remove CrowdStrike Duplicates' })).toBeHidden()
+
+  // Switching back to Defender hides the CrowdStrike-only cleanup trigger and import guidance.
+  await page.getByRole('button', { name: /Microsoft Defender/ }).click()
+  await expect(page.getByRole('button', { name: 'Having duplicate indicator errors? Clean & re-export' })).toBeHidden()
+  await expect(page.getByText('When importing to CrowdStrike, use')).toBeHidden()
 })
