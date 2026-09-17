@@ -820,6 +820,109 @@ button:disabled {
   font-size: 0.9rem;
 }
 
+.info-tooltip {
+  position: relative;
+  display: inline-flex;
+}
+
+.info-tooltip-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.info-tooltip-trigger:hover,
+.info-tooltip-trigger:focus-visible {
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.45);
+}
+
+.info-tooltip-content {
+  display: none;
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 0;
+  z-index: 40;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: max-content;
+  max-width: min(20rem, 80vw);
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid rgba(96, 165, 250, 0.38);
+  background: linear-gradient(160deg, rgba(10, 20, 36, 0.97) 0%, rgba(10, 16, 28, 0.96) 100%);
+  color: #d8e9ff;
+  font-size: 0.82rem;
+  box-shadow: 0 10px 20px rgba(2, 8, 18, 0.4);
+}
+
+.info-tooltip:hover .info-tooltip-content,
+.info-tooltip:focus-within .info-tooltip-content {
+  display: flex;
+}
+
+.info-tooltip-title {
+  font-weight: 650;
+  color: #dbeafe;
+}
+
+.info-tooltip-description {
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.info-tooltip-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.info-tooltip-table td {
+  padding: 0.15rem 0;
+  font-size: 0.8rem;
+  color: #d8e9ff;
+}
+
+.info-tooltip-table td:first-child {
+  padding-right: 1rem;
+}
+
+.info-tooltip-table td:last-child {
+  text-align: right;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.crowdstrike-import-guidance-note {
+  margin-bottom: 0.8rem;
+}
+
+.crowdstrike-import-guidance-title,
+.crowdstrike-import-guidance-body {
+  margin: 0;
+}
+
+.crowdstrike-import-guidance-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: #d8e9ff;
+}
+
+.crowdstrike-import-guidance-body {
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.42;
+}
+
 .crowdstrike-eligibility-note {
   margin-top: 0.8rem;
 }

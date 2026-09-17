@@ -6,6 +6,7 @@ import {
   EXPIRATION_MODE_OPTIONS,
   getMinimumExpirationDate,
 } from '../services/exportExpiration.js'
+import { BEST_PRACTICE_SUMMARY_ROWS } from '../services/expirationPolicy.js'
 import { WORKFLOW_MODE } from '../services/workflowMode.js'
 import Icon from './Icon.jsx'
 import ThemedSelect from './ThemedSelect.jsx'
@@ -19,6 +20,43 @@ function BestPracticeExpirationNote({ expirationMode }) {
   }
 
   return <p className="muted expiration-best-practice-note">{BEST_PRACTICE_EXPIRATION_HELPER_TEXT}</p>
+}
+
+// Small hover/focus info tooltip shown next to the Expiration control when Best Practice is
+// selected. Reveals via CSS (:hover / :focus-within), so it never steals focus from or interferes
+// with the adjacent ThemedSelect trigger. Table rows come from BEST_PRACTICE_SUMMARY_ROWS, which
+// is derived from the same policy table the CSV exporters use.
+function BestPracticeInfoTooltip({ expirationMode }) {
+  if (expirationMode !== EXPIRATION_MODE.BEST_PRACTICE) {
+    return null
+  }
+
+  return (
+    <span className="info-tooltip best-practice-info-tooltip">
+      <button
+        type="button"
+        className="info-tooltip-trigger"
+        aria-label="Best Practice expiration details"
+        aria-describedby="bestPracticeInfoTooltipContent"
+      >
+        <Icon name="info" className="inline-icon" />
+      </button>
+      <span className="info-tooltip-content" role="tooltip" id="bestPracticeInfoTooltipContent">
+        <span className="info-tooltip-title">Best Practice Expiration</span>
+        <span className="info-tooltip-description">Recommended expiration periods based on IOC type.</span>
+        <table className="info-tooltip-table">
+          <tbody>
+            {BEST_PRACTICE_SUMMARY_ROWS.map((row) => (
+              <tr key={row.label}>
+                <td>{row.label}</td>
+                <td>{row.text}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </span>
+    </span>
+  )
 }
 
 function ControlPanel({
@@ -293,6 +331,7 @@ function ControlPanel({
               disabled={isProcessingInputs}
               options={EXPIRATION_MODE_OPTIONS}
             />
+            <BestPracticeInfoTooltip expirationMode={expirationMode} />
             {expirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
               <input
                 type="date"
@@ -311,6 +350,15 @@ function ControlPanel({
 
       {!showDefenderControls && (
         <>
+          <div className="info-message crowdstrike-import-guidance-note" role="status" aria-live="polite">
+            <p className="crowdstrike-import-guidance-title">
+              <Icon name="info" className="inline-icon" /> When importing to CrowdStrike, use <strong>Import with metadata</strong>.
+            </p>
+            <p className="crowdstrike-import-guidance-body">
+              Upload the generated CSV using <strong>Import with metadata</strong> to ensure all CSV fields are interpreted and applied correctly.
+            </p>
+          </div>
+
           <div className="control-row analysis-option-row">
             <label className="field-label setting-row-label" htmlFor="crowdstrikeSeverity">Severity</label>
             <ThemedSelect
@@ -336,6 +384,7 @@ function ControlPanel({
               disabled={isProcessingInputs}
               options={EXPIRATION_MODE_OPTIONS}
             />
+            <BestPracticeInfoTooltip expirationMode={expirationMode} />
             {expirationMode === EXPIRATION_MODE.EXPIRES_ON_DATE && (
               <input
                 type="date"

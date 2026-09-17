@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  BEST_PRACTICE_SUMMARY_ROWS,
   formatCrowdStrikeBestPracticeExpiration,
   formatDefenderBestPracticeExpirationTime,
   getBestPracticeExpirationDate,
@@ -200,7 +201,7 @@ test('Best Practice generates different ExpirationTime values for different rows
     expirationTime: (row) => formatDefenderBestPracticeExpirationTime(row.indicator_type, BASE_DATE),
   })
 
-  const lines = csv.replace(/^﻿/, '').trim().split('\r\n')
+  const lines = csv.replace(/^ï»¿/, '').trim().split('\r\n')
   const rows = lines.slice(1).map((line) => line.split(','))
 
   const expirationByType = Object.fromEntries(rows.map((row) => [row[0], row[2]]))
@@ -227,7 +228,7 @@ test('Best Practice expiration survives row sorting: sorted type/value order and
     expirationTime: (row) => formatDefenderBestPracticeExpirationTime(row.indicator_type, BASE_DATE),
   })
 
-  const lines = csv.replace(/^﻿/, '').trim().split('\r\n')
+  const lines = csv.replace(/^ï»¿/, '').trim().split('\r\n')
   const rows = lines.slice(1).map((line) => line.split(','))
 
   // Row order is grouped/sorted by type (DomainName, FileSha256, IpAddress, Url) - not the
@@ -261,4 +262,26 @@ test('isSenderEmailAddressIndicator recognizes the real IOC Workbench classifica
   assert.equal(isSenderEmailAddressIndicator({ indicator_type: 'Url' }), false)
   assert.equal(isSenderEmailAddressIndicator({ indicator_type: 'FileSha256' }), false)
   assert.equal(isSenderEmailAddressIndicator({}), false)
+})
+
+// ==================================================
+// Best Practice info tooltip summary rows (ControlPanel)
+// ==================================================
+
+test('BEST_PRACTICE_SUMMARY_ROWS renders the documented Best Practice mapping, derived from the shared policy table', () => {
+  const rows = Object.fromEntries(BEST_PRACTICE_SUMMARY_ROWS.map((row) => [row.label, row.text]))
+
+  assert.equal(rows['IP Address'], '90 days')
+  assert.equal(rows['Domain'], '90 days')
+  assert.equal(rows['URL'], '1 year')
+  assert.equal(rows['Hash (MD5/SHA1/SHA256)'], 'Never expires')
+  assert.equal(rows['Sender Email Address'], '1 year')
+})
+
+test('BEST_PRACTICE_SUMMARY_ROWS never hardcodes a value independent of getBestPracticeRetentionDays', () => {
+  for (const row of BEST_PRACTICE_SUMMARY_ROWS) {
+    const days = getBestPracticeRetentionDays(row.indicatorType)
+    const expectedText = days === null ? 'Never expires' : days === 365 ? '1 year' : `${days} days`
+    assert.equal(row.text, expectedText)
+  }
 })

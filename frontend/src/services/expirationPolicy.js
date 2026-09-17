@@ -84,6 +84,36 @@ export function formatCrowdStrikeBestPracticeExpiration(indicatorType, reference
   return formatCrowdStrikeExpiration({ mode: EXPIRATION_MODE.EXPIRES_ON_DATE, date })
 }
 
+// Turns a raw retention-day count into the short label shown in the Best Practice info tooltip
+// (ControlPanel). Display-only - never used for date math, so it can round 365 days to "1 year"
+// without affecting the calendar-day calculations above.
+function formatBestPracticeRetentionLabel(days) {
+  if (days === null || days === undefined) {
+    return 'Never expires'
+  }
+
+  if (days === 365) {
+    return '1 year'
+  }
+
+  return `${days} days`
+}
+
+// Rows for the Best Practice info tooltip's IOC type -> retention table. Text is derived from
+// BEST_PRACTICE_RETENTION_DAYS_BY_TYPE (via getBestPracticeRetentionDays), the same source of
+// truth the exporters read, so the tooltip can never drift from actual export behavior.
+export const BEST_PRACTICE_SUMMARY_ROWS = [
+  { label: 'IP Address', indicatorType: 'IpAddress' },
+  { label: 'Domain', indicatorType: 'DomainName' },
+  { label: 'URL', indicatorType: 'Url' },
+  { label: 'Hash (MD5/SHA1/SHA256)', indicatorType: 'FileSha256' },
+  { label: 'Sender Email Address', indicatorType: 'SenderEmailAddress' },
+].map(({ label, indicatorType }) => ({
+  label,
+  indicatorType,
+  text: formatBestPracticeRetentionLabel(getBestPracticeRetentionDays(indicatorType)),
+}))
+
 // Concise Best Practice recommendation sentence for a detected SenderEmailAddress IOC, appended to
 // the existing email-detection advisory messages (see defenderExportNotice.js and
 // additionalInvestigationGuidance.js) regardless of workflow. Derived from
