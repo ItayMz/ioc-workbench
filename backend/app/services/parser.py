@@ -44,6 +44,23 @@ _PUBLIC_SUFFIX_EXTRACTOR = tldextract.TLDExtract(
     suffix_list_urls=(),
     fallback_to_snapshot=True,
 )
+_EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+def _unwrap_angle_bracketed_email(value: str) -> str | None:
+    """Return the inner email if `value` is a genuine `<email>`-wrapped address, else None.
+
+    Only strips brackets that wrap a single valid email address end-to-end, so unrelated
+    `<`/`>` characters elsewhere in a token are never absorbed.
+    """
+    if len(value) < 3 or not (value.startswith("<") and value.endswith(">")):
+        return None
+
+    inner = value[1:-1]
+    if "<" in inner or ">" in inner:
+        return None
+
+    return inner if _EMAIL_PATTERN.fullmatch(inner) else None
 
 
 def is_valid_domain_candidate(value: str) -> bool:
@@ -284,9 +301,17 @@ def parse_ioc(value: str) -> ParsedIOC:
             indicator_type = IndicatorType.IP_ADDRESS
             non_actionable_ip = _is_non_actionable_ip(parsed_ip)
         except ValueError:
+            unwrapped_email = _unwrap_angle_bracketed_email(refanged_value)
             if re.fullmatch(r"https?://.+", refanged_value):
                 indicator_type = IndicatorType.URL
-            elif re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", refanged_value):
+            elif unwrapped_email is not None:
+                # Angle-bracket check runs before the plain email check since `[^@\s]+` would
+                # otherwise also swallow the brackets as part of a single "plain" match. The
+                # brackets are pure delimiters - refanged_value always stays the bracket-free
+                # canonical IOC used for classification, dedup, display, and exports.
+                indicator_type = IndicatorType.SENDER_EMAIL_ADDRESS
+                refanged_value = unwrapped_email
+            elif _EMAIL_PATTERN.fullmatch(refanged_value):
                 indicator_type = IndicatorType.SENDER_EMAIL_ADDRESS
             elif is_valid_domain_candidate(refanged_value):
                 indicator_type = IndicatorType.DOMAIN_NAME

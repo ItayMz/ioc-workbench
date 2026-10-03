@@ -134,6 +134,29 @@ def test_parse_endpoint_sender_email_is_excluded_from_url_web_domain_query():
     assert response.kqlQueries["senderEmail"] is not None
     assert 'SenderFromAddress contains "user@test.com"' in response.kqlQueries["senderEmail"]["query"]
 
+
+def test_parse_endpoint_angle_bracketed_and_plain_email_dedupe_to_one_canonical_ioc():
+    response = parse_bulk_iocs(ParseRequest(raw_text="example@gmail.com\n<example@gmail.com>"))
+
+    assert response.total_count == 1
+    assert response.valid_count == 1
+    assert response.counts_by_type == {"SenderEmailAddress": 1}
+    assert len(response.indicators) == 1
+    assert response.indicators[0].refanged_value == "example@gmail.com"
+
+    # the canonical (bracket-free) value is what flows into the KQL query, never the "<...>" form
+    assert response.kqlQueries["senderEmail"] is not None
+    assert 'SenderFromAddress contains "example@gmail.com"' in response.kqlQueries["senderEmail"]["query"]
+    assert '<example@gmail.com>' not in response.kqlQueries["senderEmail"]["query"]
+
+
+def test_parse_endpoint_angle_bracketed_email_alone_normalizes_to_the_bracket_free_value():
+    response = parse_bulk_iocs(ParseRequest(raw_text="<example@gmail.com>"))
+
+    assert response.indicators[0].refanged_value == "example@gmail.com"
+    assert response.indicators[0].indicator_type is IndicatorType.SENDER_EMAIL_ADDRESS
+
+
 def test_parse_endpoint_returns_correct_actions_for_hashes_and_urls():
     response = parse_bulk_iocs(
         ParseRequest(

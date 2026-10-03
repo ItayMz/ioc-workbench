@@ -206,6 +206,33 @@ test('sender emails are preserved and deduplicated during accumulation merge', (
   assert.equal(merged.rawText, 'user@test.com\n8.8.8.8\nanalyst@test.com\nevil.com')
 })
 
+test('angle-bracket wrapped email accumulated after its plain form is treated as a duplicate, not a new IOC', () => {
+  const merged = mergeAccumulatedSubmission({
+    currentPayload: {
+      rawText: 'example@gmail.com',
+      lookbackDays: 90,
+      campaignName: null,
+      defaultCategory: 'Malware',
+      iocMetadata: null,
+    },
+    currentResult: buildResult([
+      ioc('example@gmail.com', 'example@gmail.com', 'SenderEmailAddress'),
+    ]),
+    incomingPayload: {
+      rawText: '<example@gmail.com>',
+      lookbackDays: 90,
+      campaignName: null,
+      defaultCategory: 'Malware',
+      iocMetadata: null,
+    },
+    incomingResult: buildResult([
+      ioc('<example@gmail.com>', 'example@gmail.com', 'SenderEmailAddress'),
+    ]),
+  })
+
+  assert.equal(merged.rawText, 'example@gmail.com')
+})
+
 test('duplicate IOC metadata keeps first accepted occurrence', () => {
   const merged = mergeAccumulatedSubmission({
     currentPayload: {

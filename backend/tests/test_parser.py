@@ -172,6 +172,49 @@ def test_parse_bulk_text_includes_email_addresses_as_valid_indicators():
     ]
 
 
+def test_parse_ioc_plain_email_is_unaffected():
+    parsed = parse_ioc("example@gmail.com")
+
+    assert parsed.refanged_value == "example@gmail.com"
+    assert parsed.indicator_type is IndicatorType.SENDER_EMAIL_ADDRESS
+    assert parsed.valid is True
+
+
+def test_parse_ioc_angle_bracketed_email_normalizes_to_the_bracket_free_canonical_value():
+    # "<" / ">" are delimiters, not part of the SenderEmailAddress IOC - the canonical value
+    # (classification, dedup, display, exports) must never include them.
+    parsed = parse_ioc("<example@gmail.com>")
+
+    assert parsed.refanged_value == "example@gmail.com"
+    assert parsed.indicator_type is IndicatorType.SENDER_EMAIL_ADDRESS
+    assert parsed.valid is True
+
+
+def test_parse_ioc_does_not_absorb_unrelated_angle_brackets():
+    parsed = parse_ioc("<not an email>")
+
+    assert parsed.valid is False
+    assert parsed.indicator_type is None
+
+    double_wrapped = parse_ioc("<a@b.com><c@d.com>")
+    assert double_wrapped.indicator_type is None
+
+
+def test_parse_bulk_text_deduplicates_bracketed_and_plain_email_to_one_indicator():
+    indicators = parse_bulk_text("example@gmail.com\n<example@gmail.com>")
+
+    assert len(indicators) == 1
+    assert indicators[0].refanged_value == "example@gmail.com"
+    assert indicators[0].indicator_type is IndicatorType.SENDER_EMAIL_ADDRESS
+
+
+def test_parse_bulk_text_deduplicates_bracketed_email_first_to_the_same_canonical_value():
+    indicators = parse_bulk_text("<example@gmail.com>\nexample@gmail.com")
+
+    assert len(indicators) == 1
+    assert indicators[0].refanged_value == "example@gmail.com"
+
+
 def test_parse_bulk_text_rejects_dotted_technical_identifiers_and_keeps_urls_valid():
     indicators = parse_bulk_text(
         "\n".join([

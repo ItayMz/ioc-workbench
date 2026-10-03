@@ -17,7 +17,7 @@ test('defangs http and https URLs consistently', () => {
 })
 
 test('defangs the @ in an email address', () => {
-  assert.equal(defangValue('user@example.com'), 'user[at]example[.]com')
+  assert.equal(defangValue('user@example.com'), 'user[@]example[.]com')
 })
 
 test('file hashes have no dots or @ so they remain unchanged', () => {

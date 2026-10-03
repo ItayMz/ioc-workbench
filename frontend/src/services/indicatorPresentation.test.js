@@ -88,6 +88,20 @@ test('refanged view still shows the actionable normalized value, unaffected by t
   assert.equal(getIndicatorDisplayValue(ioc, INDICATOR_DISPLAY_MODE.REFANGED), '1.2.3.4')
 })
 
+test('plain email displays as-is refanged and uses the [@] defang format', () => {
+  const ioc = { original_value: 'example@gmail.com', refanged_value: 'example@gmail.com' }
+
+  assert.equal(getIndicatorDisplayValue(ioc, INDICATOR_DISPLAY_MODE.REFANGED), 'example@gmail.com')
+  assert.equal(getIndicatorDisplayValue(ioc, INDICATOR_DISPLAY_MODE.DEFANGED), 'example[@]gmail[.]com')
+})
+
+test('an email originally wrapped in angle brackets displays using the bracket-free canonical value - brackets are delimiters, not part of the IOC', () => {
+  const ioc = { original_value: '<example@gmail.com>', refanged_value: 'example@gmail.com' }
+
+  assert.equal(getIndicatorDisplayValue(ioc, INDICATOR_DISPLAY_MODE.REFANGED), 'example@gmail.com')
+  assert.equal(getIndicatorDisplayValue(ioc, INDICATOR_DISPLAY_MODE.DEFANGED), 'example[@]gmail[.]com')
+})
+
 test('accordion defaults to all groups collapsed and sync preserves expanded groups', () => {
   const groups = [
     { label: 'MD5', items: [{ original_value: 'a', refanged_value: 'a' }] },
@@ -224,7 +238,7 @@ test('selected copy payload includes only selected IOC types and preserves group
   )
   assert.equal(
     buildSelectedIndicatorCopyPayload(groups, INDICATOR_DISPLAY_MODE.DEFANGED, ['senderEmail']),
-    'Sender Email Addresses (1):\n\nuser[at]example[.]com',
+    'Sender Email Addresses (1):\n\nuser[@]example[.]com',
   )
 })
 

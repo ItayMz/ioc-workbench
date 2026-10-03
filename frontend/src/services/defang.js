@@ -4,6 +4,6 @@ export function defangValue(value) {
   return String(value || '')
     .replace(/https:\/\//gi, 'hxxps://')
     .replace(/http:\/\//gi, 'hxxp://')
-    .replace(/@/g, '[at]')
+    .replace(/@/g, '[@]')
     .replace(/\./g, '[.]')
 }

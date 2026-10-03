@@ -32,5 +32,13 @@ def test_refang_converts_email_defanging():
     assert refang("test[@]example[.]com") == "test@example.com"
 
 
+def test_refang_converts_new_at_symbol_email_format():
+    assert refang("example[@]gmail.com") == "example@gmail.com"
+
+
+def test_refang_keeps_backward_compatibility_with_legacy_at_word_format():
+    assert refang("example[at]gmail.com") == "example@gmail.com"
+
+
 def test_refang_converts_escaped_dots():
     assert refang(r"example\.com") == "example.com"

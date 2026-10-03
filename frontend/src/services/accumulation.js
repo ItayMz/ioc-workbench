@@ -32,6 +32,21 @@ function refang(value) {
   return normalized
 }
 
+// Mirrors the backend's angle-bracket unwrap (app/services/parser.py): returns the inner email
+// only when the whole value is a single genuine `<email>` wrapper, never partial/unrelated matches.
+function unwrapAngleBracketedEmail(value) {
+  if (value.length < 3 || value[0] !== '<' || value[value.length - 1] !== '>') {
+    return null
+  }
+
+  const inner = value.slice(1, -1)
+  if (inner.includes('<') || inner.includes('>')) {
+    return null
+  }
+
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(inner) ? inner : null
+}
+
 function classifyType(refangedValue) {
   if (/^[0-9a-fA-F]{32}$/.test(refangedValue)) {
     return 'FileMd5'
@@ -92,8 +107,10 @@ function getValueKey(value) {
 
   const refangedValue = refang(cleanedValue)
   const indicatorType = classifyType(refangedValue)
+  const unwrappedEmail = unwrapAngleBracketedEmail(refangedValue)
+  const canonicalValue = unwrappedEmail !== null ? unwrappedEmail : refangedValue
 
-  return `${indicatorType || 'None'}::${refangedValue.toLowerCase()}`
+  return `${indicatorType || 'None'}::${canonicalValue.toLowerCase()}`
 }
 
 function getLinesFromIndicators(indicators) {
