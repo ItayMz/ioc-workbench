@@ -2,7 +2,7 @@
   "provider": "Cloudflare",
   "source": "Cloudflare official IP ranges (cloudflare.com/ips-v4, cloudflare.com/ips-v6)",
   "source_reference": "https://www.cloudflare.com/ips-v4",
-  "fetched_at": "2026-08-25T00:00:00Z",
+  "fetched_at": "2026-11-23T06:28:18Z",
   "services": [
     {
       "service": "Cloudflare Proxy / CDN",
