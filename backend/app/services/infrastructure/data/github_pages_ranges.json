@@ -4,7 +4,7 @@
   "infrastructure_type": "shared_hosting",
   "source": "GitHub Meta API (\"pages\" key)",
   "source_reference": "https://api.github.com/meta",
-  "fetched_at": "2026-08-25T00:00:00Z",
+  "fetched_at": "2026-11-30T06:29:41Z",
   "cidrs": [
     "192.30.252.153/32",
     "192.30.252.154/32",
