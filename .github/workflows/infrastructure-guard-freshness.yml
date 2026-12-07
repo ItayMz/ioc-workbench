@@ -1,16 +1,17 @@
 name: Infrastructure Guard Snapshot Freshness
 
-# Runs independently of the main CI workflow: this checks the AGE of committed data files,
-# which only changes with the calendar, not with code pushes - a weekly schedule is the right
-# trigger, not push/pull_request. workflow_dispatch allows an on-demand manual run too.
 on:
   schedule:
-    - cron: '0 6 * * 1' # every Monday 06:00 UTC
+    - cron: '0 6 * * 1'
   workflow_dispatch: {}
 
 permissions:
   contents: write
   pull-requests: write
+
+concurrency:
+  group: infrastructure-guard-snapshot-freshness
+  cancel-in-progress: false
 
 jobs:
   check-and-refresh:
@@ -19,9 +20,12 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: true
+          fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -30,48 +34,193 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Check snapshot freshness
-        id: freshness
+      - name: Check committed snapshot freshness on main
+        id: committed_freshness
         continue-on-error: true
         run: python scripts/check_snapshot_freshness.py
 
-      # Only the 4 providers with a real machine-readable public source can be refreshed
-      # automatically (see scripts/refresh_infrastructure_snapshots.py for which). If nothing
-      # is stale, this step is skipped entirely.
-      - name: Attempt automated refresh (Cloudflare, CloudFront, Fastly, GitHub Pages only)
+      - name: Check dynamic sources weekly
         id: refresh
-        if: steps.freshness.outcome == 'failure'
         continue-on-error: true
+        env:
+          INFRA_GUARD_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/refresh_infrastructure_snapshots.py
 
-      - name: Open a PR with any refreshed snapshots
-        if: steps.freshness.outcome == 'failure'
+      - name: Check candidate snapshot freshness after refresh
+        id: candidate_freshness
+        continue-on-error: true
+        run: python scripts/check_snapshot_freshness.py
+
+      - name: Prepare refresh branch and pull request
+        id: prepare_pr
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FAILED_PROVIDERS: ${{ steps.refresh.outputs.failed_providers }}
+        shell: bash
         run: |
-          set -e
-          if git diff --quiet -- app/services/infrastructure/data/; then
-            echo "No snapshot files changed (refresh made no changes, or only manual-only providers are stale) - no PR to open."
+          set -euo pipefail
+
+          existing_pr="$(gh pr list --repo "${{ github.repository }}" --state open --head infra-guard-snapshot-refresh --json number --jq '.[0].number // empty')"
+          branch="infra-guard-snapshot-refresh"
+          remote_branch="$(git ls-remote --heads origin "refs/heads/$branch")"
+          if git diff --quiet -- app/services/infrastructure/data/ \
+            && [ -z "$existing_pr" ] && [ -z "$remote_branch" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "pr_state=none" >> "$GITHUB_OUTPUT"
+            echo "No candidate snapshot files changed and no maintenance PR exists."
             exit 0
           fi
 
-          branch="infra-guard-snapshot-refresh-$(date -u +%Y%m%d)"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branch"
-          git add app/services/infrastructure/data/
-          git commit -m "chore: refresh Infrastructure Guard provider snapshots"
-          git push origin "$branch" --force
-          gh pr create \
-            --title "Refresh Infrastructure Guard provider snapshots" \
-            --body "Automated weekly freshness check found one or more stale snapshots and refreshed the providers that support it (Cloudflare, AWS CloudFront, Fastly, GitHub Pages - see \`backend/scripts/refresh_infrastructure_snapshots.py\`). Review the diff before merging. Providers without a machine-readable public source (Google Public DNS, Microsoft, OpenDNS, Quad9) are never touched by this automation and must be updated manually if flagged stale." \
-            --base main \
-            --head "$branch" \
-            || echo "PR may already exist for this branch/date - not failing the job for that."
 
-      # Safety net: never end this job green while a snapshot is actually stale or invalid,
-      # even if a PR was successfully opened above (the PR still needs human review/merge) or
-      # if some providers can't be auto-refreshed (manual-only providers, or a fetch failure).
-      - name: Fail visibly if snapshots are still stale or invalid after the refresh attempt
-        if: steps.freshness.outcome == 'failure'
-        run: python scripts/check_snapshot_freshness.py
+          candidate_dir="$(mktemp -d "${RUNNER_TEMP}/infra-guard-candidates.XXXXXX")"
+          cp -a app/services/infrastructure/data/. "$candidate_dir/"
+
+          git fetch origin refs/heads/main:refs/remotes/origin/main
+          maintenance_worktree="${RUNNER_TEMP}/infra-guard-maintenance-${GITHUB_RUN_ID}"
+          if [ -e "$maintenance_worktree" ]; then
+            echo "::error::Maintenance worktree path already exists: $maintenance_worktree"
+            exit 1
+          fi
+
+          if [ -n "$remote_branch" ]; then
+            git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch"
+            git worktree add --detach "$maintenance_worktree" "origin/$branch"
+          else
+            git worktree add -b "$branch" "$maintenance_worktree" origin/main
+          fi
+
+          PYTHONPATH="$GITHUB_WORKSPACE/backend" \
+            python "$GITHUB_WORKSPACE/backend/scripts/maintenance_branch.py" \
+            --candidate-dir "$candidate_dir" \
+            --branch-dir "$maintenance_worktree/backend/app/services/infrastructure/data" \
+            --base-revision origin/main \
+            --data-relative-dir backend/app/services/infrastructure/data \
+            --failed-providers "$FAILED_PROVIDERS"
+
+          git -C "$maintenance_worktree" add backend/app/services/infrastructure/data/
+          if ! git -C "$maintenance_worktree" diff --cached --quiet; then
+            git -C "$maintenance_worktree" commit -m "chore: refresh Infrastructure Guard provider snapshots"
+            git -C "$maintenance_worktree" push origin "HEAD:$branch"
+          fi
+
+          if git -C "$maintenance_worktree" diff --quiet origin/main -- backend/app/services/infrastructure/data/; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            if [ -n "$existing_pr" ]; then
+              gh pr close "$existing_pr" \
+                --repo "${{ github.repository }}" \
+                --comment "The validated snapshot candidates now match main; closing this obsolete maintenance PR."
+              echo "closed_pr=$existing_pr" >> "$GITHUB_OUTPUT"
+              echo "pr_state=closed" >> "$GITHUB_OUTPUT"
+              echo "Closed obsolete maintenance PR #$existing_pr."
+            else
+              echo "pr_state=none" >> "$GITHUB_OUTPUT"
+              echo "No meaningful snapshot difference from main; no maintenance PR is needed."
+            fi
+            exit 0
+          fi
+
+          existing_pr="$(gh pr list --repo "${{ github.repository }}" --state open --head "$branch" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing_pr" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "existing_pr=$existing_pr" >> "$GITHUB_OUTPUT"
+            echo "pr_state=reused" >> "$GITHUB_OUTPUT"
+            echo "Existing refresh PR #$existing_pr already tracks $branch."
+            exit 0
+          fi
+
+          pr_url="$(gh pr create \
+            --repo "${{ github.repository }}" \
+            --title "Refresh Infrastructure Guard provider snapshots" \
+            --body "Automated Infrastructure Guard maintenance prepared provider snapshot candidates. Review every diff before merging. Dynamic providers are refreshed independently; static/manual providers are not. Committed snapshot freshness is not remediated until this PR is reviewed and merged." \
+            --base main \
+            --head "$branch")"
+          pr_number="$(gh pr view "$pr_url" --repo "${{ github.repository }}" --json number --jq '.number')"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "existing_pr=$pr_number" >> "$GITHUB_OUTPUT"
+          echo "pr_state=created" >> "$GITHUB_OUTPUT"
+          echo "Opened refresh PR #$pr_number: $pr_url"
+
+      - name: Report maintenance status
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMITTED_OUTCOME: ${{ steps.committed_freshness.outcome }}
+          REFRESH_OUTCOME: ${{ steps.refresh.outcome }}
+          FAILED_PROVIDERS: ${{ steps.refresh.outputs.failed_providers }}
+          CANDIDATE_OUTCOME: ${{ steps.candidate_freshness.outcome }}
+          PREPARE_OUTCOME: ${{ steps.prepare_pr.outcome }}
+          CANDIDATES_CHANGED: ${{ steps.prepare_pr.outputs.changed }}
+          PR_STATE: ${{ steps.prepare_pr.outputs.pr_state }}
+          PENDING_PR: ${{ steps.prepare_pr.outputs.existing_pr }}
+          CLOSED_PR: ${{ steps.prepare_pr.outputs.closed_pr }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "## Infrastructure Guard maintenance status"
+            if [ "$COMMITTED_OUTCOME" = "failure" ]; then
+              echo "- Committed snapshots on main: **stale or invalid**"
+            else
+              echo "- Committed snapshots on main: **fresh and valid**"
+            fi
+            if [ "$REFRESH_OUTCOME" = "success" ]; then
+              echo "- Automated refresh: **successful**"
+            elif [ -n "$FAILED_PROVIDERS" ]; then
+              echo "- Automated refresh: **partial provider failure** (\`$FAILED_PROVIDERS\`); successful providers were still processed"
+            else
+              echo "- Automated refresh: **failed**"
+            fi
+            if [ "$CANDIDATE_OUTCOME" = "failure" ]; then
+              echo "- Candidate snapshots after refresh: **stale or invalid**"
+            else
+              echo "- Candidate snapshots after refresh: **fresh and valid**"
+            fi
+            echo "- Refresh PR branch: **${{ steps.prepare_pr.outputs.branch || 'none' }}**"
+            echo "- Maintenance PR action: **${PR_STATE:-none}**"
+            echo "- Pending refresh PR: **${PENDING_PR:-none}**"
+            if [ -n "$CLOSED_PR" ]; then
+              echo "- Closed obsolete refresh PR: **#$CLOSED_PR**"
+            fi
+            if [ "$CANDIDATE_OUTCOME" = "success" ] && [ "$CANDIDATES_CHANGED" = "true" ] && [ -n "$PENDING_PR" ]; then
+              echo "- Valid snapshot candidates are **awaiting human review**; nothing is merged automatically."
+            fi
+            echo "- Open unresolved manual verification requirements remain for static datasets without successful \`verified_at\` evidence."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preserve freshness enforcement
+        if: always()
+        env:
+          COMMITTED_OUTCOME: ${{ steps.committed_freshness.outcome }}
+          REFRESH_OUTCOME: ${{ steps.refresh.outcome }}
+          FAILED_PROVIDERS: ${{ steps.refresh.outputs.failed_providers }}
+          CANDIDATE_OUTCOME: ${{ steps.candidate_freshness.outcome }}
+          PREPARE_OUTCOME: ${{ steps.prepare_pr.outcome }}
+        run: |
+          failed=0
+          echo "Candidate and committed snapshot states are reported separately."
+          echo "A refresh PR does not mean committed snapshots on main are fresh."
+          if [ "$COMMITTED_OUTCOME" = "failure" ]; then
+            echo "::error::Committed snapshots on main are stale or invalid."
+            failed=1
+          fi
+          if [ "$REFRESH_OUTCOME" = "failure" ]; then
+            if [ -n "$FAILED_PROVIDERS" ]; then
+              echo "::error::Partial provider refresh failure: $FAILED_PROVIDERS"
+            else
+              echo "::error::Automated provider refresh failed."
+            fi
+            failed=1
+          fi
+          if [ "$CANDIDATE_OUTCOME" = "failure" ]; then
+            echo "::error::Candidate snapshots after refresh are stale or invalid."
+            failed=1
+          fi
+          if [ "$PREPARE_OUTCOME" = "failure" ]; then
+            echo "::error::Maintenance branch/PR preparation failed."
+            failed=1
+          fi
+          exit "$failed"

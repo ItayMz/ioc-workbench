@@ -19,7 +19,6 @@ from app.services.infrastructure.providers.cloudfront import AWSCloudFrontProvid
 from app.services.infrastructure.providers.fastly import FastlyProvider
 from app.services.infrastructure.providers.github import GitHubPagesProvider
 from app.services.infrastructure.providers.google_public_dns import GooglePublicDnsProvider
-from app.services.infrastructure.providers.microsoft import MicrosoftProvider
 from app.services.infrastructure.providers.opendns import OpenDnsProvider
 from app.services.infrastructure.providers.quad9 import Quad9Provider
 
@@ -119,7 +118,6 @@ def test_malformed_provider_data_does_not_escape_the_enrichment_boundary(tmp_pat
     monkeypatch.setattr("app.services.infrastructure.providers.github._DATA_PATH", malformed_path)
     monkeypatch.setattr("app.services.infrastructure.providers.cloudflare._DATA_PATH", malformed_path)
     monkeypatch.setattr("app.services.infrastructure.providers.fastly._DATA_PATH", malformed_path)
-    monkeypatch.setattr("app.services.infrastructure.providers.microsoft._DATA_PATH", malformed_path)
     monkeypatch.setattr("app.services.infrastructure.providers.cloudfront._DATA_PATH", malformed_path)
     monkeypatch.setattr("app.services.infrastructure.providers.google_public_dns._DATA_PATH", malformed_path)
     monkeypatch.setattr("app.services.infrastructure.providers.quad9._DATA_PATH", malformed_path)
@@ -151,7 +149,6 @@ def test_missing_provider_data_does_not_break_parse(monkeypatch):
     monkeypatch.setattr(GitHubPagesProvider, "load_ranges", _raise_missing)
     monkeypatch.setattr(CloudflareProvider, "load_ranges", _raise_missing)
     monkeypatch.setattr(FastlyProvider, "load_ranges", _raise_missing)
-    monkeypatch.setattr(MicrosoftProvider, "load_ranges", _raise_missing)
     monkeypatch.setattr(AWSCloudFrontProvider, "load_ranges", _raise_missing)
     monkeypatch.setattr(GooglePublicDnsProvider, "load_ranges", _raise_missing)
     monkeypatch.setattr(Quad9Provider, "load_ranges", _raise_missing)
@@ -369,27 +366,15 @@ def test_cloudflare_and_fastly_snapshot_shapes_are_valid():
 MICROSOFT_BING_IP = "13.107.21.200"
 
 
-def test_microsoft_bing_ip_is_classified_from_documented_service_evidence():
-    # 13.107.21.200 is documented (Microsoft Q&A support answer) as serving bing.com/
-    # www.bing.com traffic. See final report for the exact source and its limits.
+def test_removed_microsoft_bing_ip_is_not_classified_as_shared_infrastructure():
     result = guard.assess_indicators([_ip(MICROSOFT_BING_IP)])
 
     assessment = result[MICROSOFT_BING_IP]
-    assert assessment.provider == "Microsoft"
-    assert assessment.service == "Bing (www.bing.com)"
-    assert assessment.infrastructure_type is InfrastructureType.SHARED_SERVICE
-    assert assessment.confidence.value == "high"
-    assert assessment.blocking_assessment is BlockingAssessment.NOT_RECOMMENDED
-    assert assessment.matched_prefix == f"{MICROSOFT_BING_IP}/32"
-
-
-def test_microsoft_bing_reason_cites_the_service_and_avoids_safety_claims():
-    result = guard.assess_indicators([_ip(MICROSOFT_BING_IP)])
-
-    reason = result[MICROSOFT_BING_IP].reason.lower()
-    assert "bing" in reason
-    assert "benign" not in reason
-    assert "safe" not in reason
+    assert assessment.provider is None
+    assert assessment.service is None
+    assert assessment.infrastructure_type is InfrastructureType.UNKNOWN
+    assert assessment.blocking_assessment is BlockingAssessment.UNKNOWN
+    assert assessment.reason is None
 
 
 def test_microsoft_classification_does_not_rely_on_generic_ownership():
@@ -411,23 +396,6 @@ def test_unrelated_azure_ip_is_not_automatically_flagged():
     assessment = result["20.190.128.5"]
     assert assessment.provider is None
     assert assessment.blocking_assessment is BlockingAssessment.UNKNOWN
-
-
-def test_microsoft_snapshot_is_a_narrow_documented_host_not_a_broad_range():
-    snapshot_path = (
-        Path(__file__).resolve().parents[1]
-        / "app"
-        / "services"
-        / "infrastructure"
-        / "data"
-        / "microsoft_ranges.json"
-    )
-    payload = json.loads(snapshot_path.read_text(encoding="utf-8"))
-
-    assert payload["provider"] == "Microsoft"
-    assert "learn.microsoft.com" in payload["source_reference"]
-    all_cidrs = [cidr for service_group in payload["services"] for cidr in service_group["cidrs"]]
-    assert all_cidrs == [f"{MICROSOFT_BING_IP}/32"]
 
 
 # --- Public DNS resolvers (Google, Quad9, OpenDNS) -------------------------------------
@@ -575,15 +543,12 @@ def test_generic_cloud_provider_ownership_alone_never_triggers_infrastructure_gu
 
 
 def test_all_new_and_existing_providers_coexist_without_interference():
-    # A mixed batch spanning every provider must classify each address independently and
-    # correctly, proving the new public-DNS/CloudFront providers don't shadow or break
-    # the pre-existing Cloudflare/Fastly/GitHub Pages/Microsoft classifications.
+    # A mixed batch spanning every remaining provider must classify each address independently.
     addresses = [
         "104.16.123.96",  # Cloudflare CDN
         "151.101.1.194",  # Fastly CDN
         "1.1.1.1",  # Cloudflare Public DNS
         GITHUB_PAGES_IPV4,  # GitHub Pages
-        MICROSOFT_BING_IP,  # Microsoft (narrow, documented)
         "8.8.8.8",  # Google Public DNS
         "9.9.9.9",  # Quad9
         "208.67.222.222",  # OpenDNS
@@ -599,7 +564,6 @@ def test_all_new_and_existing_providers_coexist_without_interference():
         "151.101.1.194",
         "1.1.1.1",
         GITHUB_PAGES_IPV4,
-        MICROSOFT_BING_IP,
         "8.8.8.8",
         "9.9.9.9",
         "208.67.222.222",

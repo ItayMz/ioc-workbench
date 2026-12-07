@@ -3,6 +3,7 @@
   "source": "Quad9 documented public resolver addresses",
   "source_reference": "https://quad9.net/service/service-addresses-and-features",
   "fetched_at": "2026-08-28T00:00:00Z",
+  "verified_at": "2026-12-07T00:00:00Z",
   "services": [
     {
       "service": "Quad9 Public DNS",

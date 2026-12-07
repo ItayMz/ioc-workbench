@@ -3,6 +3,7 @@
   "source": "Google Public DNS documented resolver addresses",
   "source_reference": "https://developers.google.com/speed/public-dns/docs/using",
   "fetched_at": "2026-08-28T00:00:00Z",
+  "verified_at": "2026-12-07T00:00:00Z",
   "services": [
     {
       "service": "Google Public DNS",
