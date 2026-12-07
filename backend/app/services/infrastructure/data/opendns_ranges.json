@@ -1,8 +1,9 @@
 {
   "provider": "OpenDNS",
   "source": "Cisco OpenDNS documented public resolver addresses",
-  "source_reference": "https://support.opendns.com/hc/en-us/articles/227986667-Using-OpenDNS-Overview",
+  "source_reference": "https://www.opendns.com/setupguide/",
   "fetched_at": "2026-08-28T00:00:00Z",
+  "verified_at": "2026-12-07T00:00:00Z",
   "services": [
     {
       "service": "OpenDNS Public DNS",

@@ -15,8 +15,13 @@ import pytest
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 sys.path.append(str(Path(__file__).resolve().parents[1] / "scripts"))
 
+import refresh_infrastructure_snapshots as refresh_module
+
 from refresh_infrastructure_snapshots import (
     SnapshotValidationError,
+    _canonical_cidr_set,
+    _coverage_by_family,
+    refresh_one,
     build_aws_cloudfront_snapshot,
     build_cloudflare_snapshot,
     build_fastly_snapshot,
@@ -73,7 +78,7 @@ def test_cloudflare_refuses_to_write_if_existing_snapshot_is_missing_the_dns_gro
     broken_existing = {"services": [{"service": "Cloudflare Proxy / CDN", "cidrs": ["1.2.3.0/24"]}]}
 
     with pytest.raises(SnapshotValidationError, match="1.1.1.1 Public DNS Resolver"):
-        build_cloudflare_snapshot("173.245.48.0/20\n", "", existing=broken_existing)
+        build_cloudflare_snapshot("173.245.48.0/20\n", "2400:cb00::/32\n", existing=broken_existing)
 
 
 # --- AWS CloudFront ------------------------------------------------------------------------
@@ -108,12 +113,19 @@ def test_aws_cloudfront_rejects_payload_with_zero_cloudfront_entries():
 
 
 def test_aws_cloudfront_snapshot_shape():
-    payload = {"prefixes": [{"ip_prefix": "3.10.17.128/25", "service": "CLOUDFRONT"}], "ipv6_prefixes": []}
+    payload = {
+        "prefixes": [{"ip_prefix": "3.10.17.128/25", "service": "CLOUDFRONT"}],
+        "ipv6_prefixes": [{"ipv6_prefix": "2600:9000::/28", "service": "CLOUDFRONT"}],
+    }
 
     snapshot = build_aws_cloudfront_snapshot(payload)
 
     assert snapshot["provider"] == "Amazon"
-    assert snapshot["services"] == [{"service": "Amazon CloudFront", "infrastructure_type": "cdn", "cidrs": ["3.10.17.128/25"]}]
+    assert snapshot["services"] == [{
+        "service": "Amazon CloudFront",
+        "infrastructure_type": "cdn",
+        "cidrs": ["3.10.17.128/25", "2600:9000::/28"],
+    }]
     assert "fetched_at" in snapshot
 
 
@@ -130,16 +142,22 @@ def test_fastly_rejects_malformed_payload():
 
 
 def test_fastly_snapshot_shape():
-    snapshot = build_fastly_snapshot({"addresses": ["23.235.32.0/20"], "ipv6_addresses": []})
+    snapshot = build_fastly_snapshot({
+        "addresses": ["23.235.32.0/20"],
+        "ipv6_addresses": ["2a04:4e40::/32"],
+    })
     assert snapshot["provider"] == "Fastly"
-    assert snapshot["services"][0]["cidrs"] == ["23.235.32.0/20"]
+    assert snapshot["services"][0]["cidrs"] == ["23.235.32.0/20", "2a04:4e40::/32"]
 
 
 # --- GitHub Pages ------------------------------------------------------------------------------
 
 def test_github_pages_reads_the_pages_key():
-    cidrs = parse_github_pages({"pages": ["192.30.252.153/32", "185.199.108.153/32"], "hooks": ["ignored"]})
-    assert cidrs == ["192.30.252.153/32", "185.199.108.153/32"]
+    cidrs = parse_github_pages({
+        "pages": ["192.30.252.153/32", "185.199.108.153/32", "2606:50c0::/32"],
+        "hooks": ["ignored"],
+    })
+    assert cidrs == ["192.30.252.153/32", "185.199.108.153/32", "2606:50c0::/32"]
 
 
 def test_github_pages_rejects_missing_pages_key():
@@ -148,9 +166,11 @@ def test_github_pages_rejects_missing_pages_key():
 
 
 def test_github_pages_snapshot_shape_is_single_service_not_the_multi_service_format():
-    snapshot = build_github_pages_snapshot({"pages": ["192.30.252.153/32"]})
+    snapshot = build_github_pages_snapshot({
+        "pages": ["192.30.252.153/32", "2606:50c0:8000::153/128"]
+    })
     assert snapshot["provider"] == "GitHub"
-    assert snapshot["cidrs"] == ["192.30.252.153/32"]
+    assert snapshot["cidrs"] == ["192.30.252.153/32", "2606:50c0:8000::153/128"]
     assert "services" not in snapshot
 
 
@@ -163,6 +183,128 @@ def test_any_provider_rejects_an_individual_malformed_cidr_rather_than_dropping_
             "prefixes": [{"ip_prefix": bad_value, "service": "CLOUDFRONT"}],
             "ipv6_prefixes": [],
         })
+
+
+@pytest.mark.parametrize("bad_cidr", ["0.0.0.0/0", "::/0", "10.0.0.0/8", "127.0.0.1/32", "224.0.0.0/4"])
+def test_provider_refresh_rejects_default_private_loopback_or_multicast_ranges(bad_cidr):
+    with pytest.raises(SnapshotValidationError):
+        parse_cloudflare(bad_cidr + "\n", "2606:4700::/32")
+
+
+def test_fastly_rejects_response_missing_ipv6_contract_data():
+    with pytest.raises(SnapshotValidationError, match="missing IPv6"):
+        parse_fastly({"addresses": ["23.235.32.0/20"], "ipv6_addresses": []})
+
+
+def test_github_pages_rejects_response_missing_ipv6_contract_data():
+    with pytest.raises(SnapshotValidationError, match="missing IPv6"):
+        parse_github_pages({"pages": ["192.30.252.153/32"]})
+
+
+def test_replacement_of_one_ipv4_block_is_detected_when_counts_match():
+    existing = {"cidrs": ["10.0.0.0/16"]}
+    candidate = {"cidrs": ["10.1.0.0/16"]}
+
+    assert _canonical_cidr_set(existing) != _canonical_cidr_set(candidate)
+    assert _coverage_by_family(existing) == _coverage_by_family(candidate)
+
+
+def test_overlapping_ipv4_and_ipv6_coverage_is_not_double_counted():
+    snapshot = {
+        "cidrs": [
+            "10.0.0.0/8",
+            "10.1.0.0/16",
+            "2001:db8::/32",
+            "2001:db8:1::/48",
+        ]
+    }
+
+    coverage = _coverage_by_family(snapshot)
+
+    assert coverage[4] == 16777216
+    assert coverage[6] == 79228162514264337593543950336
+
+
+def test_cloudflare_dns_service_metadata_is_preserved_during_cdn_refresh():
+    existing = {
+        **EXISTING_CLOUDFLARE_SNAPSHOT,
+        "services": [
+            EXISTING_CLOUDFLARE_SNAPSHOT["services"][0],
+            {
+                **EXISTING_CLOUDFLARE_SNAPSHOT["services"][1],
+                "verified_at": "2026-12-01T00:00:00Z",
+            },
+        ],
+    }
+
+    snapshot = build_cloudflare_snapshot(
+        "173.245.48.0/20\n",
+        "2400:cb00::/32\n",
+        existing=existing,
+    )
+
+    assert snapshot["services"][1]["verified_at"] == "2026-12-01T00:00:00Z"
+
+
+def test_unexpected_provider_exception_does_not_stop_remaining_providers(monkeypatch, capsys):
+    attempted = []
+
+    def fake_refresh_one(name, *, dry_run):
+        attempted.append(name)
+        if name == "cloudflare":
+            raise RuntimeError("unexpected provider failure")
+
+    monkeypatch.setattr(refresh_module, "refresh_one", fake_refresh_one)
+
+    exit_code = refresh_module.main(["--provider", "cloudflare", "--provider", "fastly"])
+
+    assert exit_code == 1
+    assert attempted == ["cloudflare", "fastly"]
+    assert "unexpected provider failure" in capsys.readouterr().out
+
+
+def test_unchanged_fresh_cloudflare_data_does_not_write(tmp_path, monkeypatch, capsys):
+    target = tmp_path / "cloudflare_ranges.json"
+    target.write_text(json.dumps({
+        **EXISTING_CLOUDFLARE_SNAPSHOT,
+        "fetched_at": "2099-01-01T00:00:00Z",
+    }), encoding="utf-8")
+    original = target.read_text(encoding="utf-8")
+    monkeypatch.setattr(refresh_module, "DATA_DIR", tmp_path)
+    monkeypatch.setitem(
+        refresh_module.AUTOMATED_PROVIDERS,
+        "cloudflare",
+        (
+            "cloudflare_ranges.json",
+            lambda existing: json.loads(json.dumps(existing)),
+            True,
+        ),
+    )
+
+    refresh_one("cloudflare", dry_run=False)
+
+    assert target.read_text(encoding="utf-8") == original
+    assert "unchanged data remains sufficiently fresh - no write" in capsys.readouterr().out
+
+
+def test_dry_run_never_writes_or_advances_fetched_at(tmp_path, monkeypatch):
+    target = tmp_path / "cloudflare_ranges.json"
+    target.write_text(json.dumps(EXISTING_CLOUDFLARE_SNAPSHOT), encoding="utf-8")
+    original = target.read_text(encoding="utf-8")
+    monkeypatch.setattr(refresh_module, "DATA_DIR", tmp_path)
+    monkeypatch.setitem(
+        refresh_module.AUTOMATED_PROVIDERS,
+        "cloudflare",
+        (
+            "cloudflare_ranges.json",
+            lambda existing: json.loads(json.dumps(existing)),
+            True,
+        ),
+    )
+
+    refresh_one("cloudflare", dry_run=True)
+
+    assert target.read_text(encoding="utf-8") == original
 
 
 # --- Atomic write behavior -----------------------------------------------------------------

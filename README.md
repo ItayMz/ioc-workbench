@@ -325,6 +325,11 @@ Three independent GitHub Actions workflows live in `.github/workflows/`:
 | E2E | `e2e.yml` | push, pull_request | Installs both the Python and Node toolchains plus a headless Chromium browser, then runs the Playwright smoke suite (`frontend/e2e/smoke.spec.js`) against real backend + frontend dev servers. Kept as its own workflow (not merged into `ci.yml`) since it carries more setup surface (two language toolchains, a downloaded browser) than the fast unit-test signal should depend on - if it ever proves flaky it can be adjusted independently. The HTML report is uploaded as a build artifact on every run (pass or fail). |
 | Infrastructure Guard Snapshot Freshness | `infrastructure-guard-freshness.yml` | weekly schedule (Mondays) + manual dispatch | See below. |
 
+The Infrastructure Guard workflow uses `actions/checkout@v7` and
+`actions/setup-python@v7`, which are the supported major releases used to remove the
+Node.js 20 runner warning. These actions require no repository-specific runner configuration
+beyond `ubuntu-latest` and the existing Python 3.12 setup.
+
 ---
 
 # Infrastructure Guard Snapshot Freshness
@@ -355,8 +360,8 @@ stale after attempting an automated refresh.
 
 ### Refreshing snapshots
 
-Of the 8 providers, exactly **4 have a real machine-readable public source** and can be
-refreshed automatically; the other 4 have only human-readable documentation as their source and
+Of the remaining 7 providers, exactly **4 have a real machine-readable public source** and can be
+refreshed automatically; the other 3 have only human-readable documentation as their source and
 must be updated by hand.
 
 | Provider | Automated? | Source |
@@ -366,7 +371,6 @@ must be updated by hand.
 | Fastly | Yes | `api.fastly.com/public-ip-list` (JSON) |
 | GitHub Pages | Yes | `api.github.com/meta` (`pages` key) |
 | Google Public DNS | Manual | documentation page, not an API - addresses are fixed and well-known |
-| Microsoft (Bing) | Manual | a single documented support answer, not an API |
 | OpenDNS | Manual | documentation page, not an API |
 | Quad9 | Manual | documentation page, not an API |
 
@@ -386,6 +390,46 @@ The script never trusts an HTTP 200 alone: every downloaded payload is structura
 written, writes are atomic (temp file + rename), and a validation failure always leaves the
 existing committed file untouched. It never runs automatically as part of the application
 itself - only when you or the scheduled CI workflow invoke it explicitly.
+
+### Snapshot metadata and verification
+
+Snapshot files retain `fetched_at` for data retrieval time. Static datasets may also carry
+`verified_at`, which means the exact provider, service classification, and existing CIDRs were
+verified against the referenced official source on that date. `verified_at` is used for static
+dataset freshness; legacy static snapshots without `verified_at` fall back to `fetched_at`.
+Dynamic CDN and hosting snapshots use `fetched_at` with a 14-day maximum age. Dynamic source
+checks run weekly. Static datasets use a 90-day maximum age.
+
+`INFRA_GUARD_DYNAMIC_MAX_SNAPSHOT_AGE_DAYS` overrides the dynamic 14-day limit.
+`INFRA_GUARD_MAX_SNAPSHOT_AGE_DAYS` remains the static/legacy maximum-age override.
+Both overrides must be positive integers. The dynamic override does not change static policy.
+
+Midnight UTC verification timestamps are date-level provenance: `2026-12-07T00:00:00Z`
+means the exact existing dataset was successfully verified on 2026-12-07. It does not claim
+that verification occurred at exactly midnight.
+
+Cloudflare CDN and Cloudflare DNS are tracked independently. Refreshing the Cloudflare CDN
+service does not reset the DNS service group's freshness. The 1.1.1.1 service group requires
+an explicit service-level `verified_at` after manual verification.
+
+Static data currently verified successfully:
+
+| Dataset | Exact existing coverage verified |
+|---|---|
+| Cloudflare 1.1.1.1 standard resolver | `1.1.1.1/32`, `1.0.0.1/32`, `2606:4700:4700::1111/128`, `2606:4700:4700::1001/128` |
+| Google Public DNS | `8.8.8.8/32`, `8.8.4.4/32` |
+| Quad9 recommended resolver | `9.9.9.9/32`, `149.112.112.112/32` |
+| OpenDNS standard resolver | `208.67.222.222/32`, `208.67.220.220/32` |
+
+The unsupported Microsoft Bing classification was removed because its existing Microsoft Learn
+community Q&A source did not establish a reliable, permanent service-specific relationship.
+No broad Microsoft, Azure, Bing, or Microsoft 365 ranges replace it. This removal does not imply
+that `13.107.21.200` is malicious.
+
+Unchanged dynamic data is not rewritten while it remains at least 7 days before the 14-day
+expiration limit. At or beyond that renewal window, a successful source verification permits
+a metadata-only renewal. Changed data always prepares a candidate update. Failed or invalid
+source responses never advance timestamps.
 
 To update one of the 4 manual-only providers, edit its JSON file directly (see the existing
 files for the exact schema) and update `fetched_at` to the current UTC time.

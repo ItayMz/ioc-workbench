@@ -2,7 +2,7 @@
   "provider": "Fastly",
   "source": "Fastly public IP list (api.fastly.com/public-ip-list)",
   "source_reference": "https://api.fastly.com/public-ip-list",
-  "fetched_at": "2026-08-25T00:00:00Z",
+  "fetched_at": "2026-12-07T15:32:53Z",
   "services": [
     {
       "service": "Fastly CDN / Edge",
@@ -10,6 +10,8 @@
       "cidrs": [
         "23.235.32.0/20",
         "43.249.72.0/22",
+        "90.98.0.0/17",
+        "90.98.128.0/18",
         "103.244.50.0/24",
         "103.245.222.0/23",
         "103.245.224.0/24",
@@ -28,7 +30,8 @@
         "199.27.72.0/21",
         "199.232.0.0/16",
         "2a04:4e40::/32",
-        "2a04:4e42::/32"
+        "2a04:4e42::/31",
+        "2a04:4e44::/32"
       ]
     }
   ]

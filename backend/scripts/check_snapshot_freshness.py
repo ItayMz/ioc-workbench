@@ -20,7 +20,11 @@ from app.services.infrastructure.freshness import check_all_snapshots, get_max_s
 
 
 def main() -> int:
-    threshold = get_max_snapshot_age_days()
+    try:
+        threshold = get_max_snapshot_age_days()
+    except ValueError as error:
+        print(f"[INVALID] freshness configuration: {error}")
+        return 1
     results = check_all_snapshots()
 
     print(f"Infrastructure Guard snapshot freshness (max age: {threshold} days)\n")
@@ -35,8 +39,17 @@ def main() -> int:
         if result.is_fresh:
             print(f"[OK]    {result.filename} (provider={result.provider}): fetched_at={result.fetched_at_raw}, age={result.age_days:.1f}d")
         else:
-            print(f"[STALE] {result.filename} (provider={result.provider}): fetched_at={result.fetched_at_raw}, age={result.age_days:.1f}d > {threshold}d")
+            if result.error:
+                print(f"[STALE] {result.filename} (provider={result.provider}): {result.error}")
+            else:
+                print(f"[STALE] {result.filename} (provider={result.provider}): fetched_at={result.fetched_at_raw}, age={result.age_days:.1f}d")
             exit_code = 1
+
+        for service in result.service_results:
+            if service.needs_manual_verification:
+                print(f"  [VERIFY] {service.service}: {service.error}")
+            elif not service.is_fresh:
+                print(f"  [STALE]  {service.service}: {service.error or 'stale service dataset'}")
 
     print()
     if exit_code:

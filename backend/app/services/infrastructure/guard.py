@@ -13,7 +13,6 @@ from app.services.infrastructure.providers.cloudfront import AWSCloudFrontProvid
 from app.services.infrastructure.providers.fastly import FastlyProvider
 from app.services.infrastructure.providers.github import GitHubPagesProvider
 from app.services.infrastructure.providers.google_public_dns import GooglePublicDnsProvider
-from app.services.infrastructure.providers.microsoft import MicrosoftProvider
 from app.services.infrastructure.providers.opendns import OpenDnsProvider
 from app.services.infrastructure.providers.quad9 import Quad9Provider
 
@@ -23,7 +22,6 @@ _PROVIDERS = [
     GitHubPagesProvider(),
     CloudflareProvider(),
     FastlyProvider(),
-    MicrosoftProvider(),
     AWSCloudFrontProvider(),
     GooglePublicDnsProvider(),
     Quad9Provider(),

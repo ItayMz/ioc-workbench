@@ -2,7 +2,7 @@
   "provider": "Cloudflare",
   "source": "Cloudflare official IP ranges (cloudflare.com/ips-v4, cloudflare.com/ips-v6)",
   "source_reference": "https://www.cloudflare.com/ips-v4",
-  "fetched_at": "2026-08-25T00:00:00Z",
+  "fetched_at": "2026-12-07T15:32:52Z",
   "services": [
     {
       "service": "Cloudflare Proxy / CDN",
@@ -35,6 +35,7 @@
     {
       "service": "1.1.1.1 Public DNS Resolver",
       "infrastructure_type": "public_dns",
+      "verified_at": "2026-12-07T00:00:00Z",
       "cidrs": [
         "1.1.1.1/32",
         "1.0.0.1/32",
