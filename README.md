@@ -391,6 +391,15 @@ written, writes are atomic (temp file + rename), and a validation failure always
 existing committed file untouched. It never runs automatically as part of the application
 itself - only when you or the scheduled CI workflow invoke it explicitly.
 
+The workflow supplies its ephemeral `GITHUB_TOKEN` only for the official GitHub Meta API request
+used by GitHub Pages. Local refreshes remain unauthenticated unless that workflow-only
+`INFRA_GUARD_GITHUB_API_TOKEN` environment variable is explicitly provided, and authenticated
+requests reject redirects.
+Provider failures are isolated so successful providers can still produce validated candidates;
+the workflow reports partial failure and concludes unsuccessfully after candidate processing.
+Candidates are reconciled in a separate clean Git worktree. Obsolete automated snapshot PRs are
+closed only after their branch is verified to contain no unrelated or human-authored changes.
+
 ### Snapshot metadata and verification
 
 Snapshot files retain `fetched_at` for data retrieval time. Static datasets may also carry

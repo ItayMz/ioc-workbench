@@ -1,84 +1,266 @@
-from pathlib import Path
+from __future__ import annotations
+
+import subprocess
 import sys
+from pathlib import Path
+
+import pytest
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from maintenance_branch import classify_candidate
-
-
-WORKFLOW_PATH = (
-    Path(__file__).resolve().parents[2]
-    / ".github"
-    / "workflows"
-    / "infrastructure-guard-freshness.yml"
+from maintenance_branch import (
+    AUTOMATION_AUTHOR,
+    AUTOMATION_COMMIT_SUBJECT,
+    AUTOMATION_EMAIL,
+    MaintenanceConflictError,
+    apply_candidates,
 )
 
 
-def test_maintenance_workflow_uses_stable_branch_and_no_force_push():
+WORKSPACE = Path(__file__).resolve().parents[2]
+WORKFLOW_PATH = WORKSPACE / ".github" / "workflows" / "infrastructure-guard-freshness.yml"
+DATA_RELATIVE_DIR = "backend/app/services/infrastructure/data"
+SNAPSHOT_NAME = "cloudflare_ranges.json"
+SNAPSHOT_PATH = f"{DATA_RELATIVE_DIR}/{SNAPSHOT_NAME}"
+BRANCH_NAME = "infra-guard-snapshot-refresh"
+
+
+def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    if check and result.returncode:
+        raise AssertionError(result.stderr)
+    return result
+
+
+def _write_snapshot(repo: Path, contents: bytes) -> None:
+    path = repo / SNAPSHOT_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(contents)
+
+
+def _init_repo(tmp_path: Path) -> tuple[Path, bytes]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.name", "Test User")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "core.autocrlf", "false")
+    main_snapshot = b'{"provider":"Cloudflare","cidrs":["192.0.2.0/24"]}\n'
+    _write_snapshot(repo, main_snapshot)
+    _git(repo, "add", SNAPSHOT_PATH)
+    _git(repo, "commit", "-m", "seed main snapshot")
+    return repo, main_snapshot
+
+
+def _create_automation_candidate(repo: Path, candidate: bytes) -> None:
+    _git(repo, "switch", "-c", BRANCH_NAME)
+    _git(repo, "config", "user.name", AUTOMATION_AUTHOR)
+    _git(repo, "config", "user.email", AUTOMATION_EMAIL)
+    _write_snapshot(repo, candidate)
+    _git(repo, "add", SNAPSHOT_PATH)
+    _git(repo, "commit", "-m", AUTOMATION_COMMIT_SUBJECT)
+    _git(repo, "switch", "main")
+    _git(repo, "config", "user.name", "Test User")
+    _git(repo, "config", "user.email", "test@example.invalid")
+
+
+def _candidate_dir(tmp_path: Path, snapshot: bytes) -> Path:
+    candidate_dir = tmp_path / "candidates"
+    candidate_dir.mkdir()
+    (candidate_dir / SNAPSHOT_NAME).write_bytes(snapshot)
+    return candidate_dir
+
+
+def _add_maintenance_worktree(repo: Path, tmp_path: Path) -> Path:
+    worktree = tmp_path / "maintenance"
+    _git(repo, "worktree", "add", "--detach", str(worktree), BRANCH_NAME)
+    return worktree
+
+
+def test_real_git_worktree_preserves_dirty_candidates_and_updates_existing_branch(tmp_path):
+    repo, main_snapshot = _init_repo(tmp_path)
+    old_candidate = b'{"provider":"Cloudflare","cidrs":["198.51.100.0/24"]}\n'
+    new_candidate = b'{"provider":"Cloudflare","cidrs":["203.0.113.0/24"]}\n'
+    _create_automation_candidate(repo, old_candidate)
+
+    _write_snapshot(repo, new_candidate)
+    candidate_dir = _candidate_dir(tmp_path, new_candidate)
+
+    original_switch = _git(repo, "switch", BRANCH_NAME, check=False)
+    assert original_switch.returncode != 0
+    assert "would be overwritten" in original_switch.stderr
+    assert (repo / SNAPSHOT_PATH).read_bytes() == new_candidate
+
+    worktree = _add_maintenance_worktree(repo, tmp_path)
+    actions = apply_candidates(
+        worktree,
+        candidate_dir=candidate_dir,
+        branch_dir=worktree / DATA_RELATIVE_DIR,
+        base_revision="main",
+        data_relative_dir=DATA_RELATIVE_DIR,
+    )
+
+    assert actions == {SNAPSHOT_NAME: "update"}
+    assert (worktree / SNAPSHOT_PATH).read_bytes() == new_candidate
+    assert (repo / SNAPSHOT_PATH).read_bytes() == new_candidate
+    assert _git(repo, "branch", "--show-current").stdout.strip() == "main"
+    assert _git(repo, "status", "--short").stdout.strip() == f"M {SNAPSHOT_PATH}"
+
+    _git(worktree, "config", "user.name", AUTOMATION_AUTHOR)
+    _git(worktree, "config", "user.email", AUTOMATION_EMAIL)
+    _git(worktree, "add", SNAPSHOT_PATH)
+    _git(worktree, "commit", "-m", AUTOMATION_COMMIT_SUBJECT)
+    assert _git(worktree, "show", f"HEAD:{SNAPSHOT_PATH}").stdout.encode() == new_candidate
+    _git(repo, "worktree", "remove", str(worktree))
+    assert _git(repo, "show", f"main:{SNAPSHOT_PATH}").stdout.encode() == main_snapshot
+
+
+def test_advanced_main_reconciles_obsolete_automation_candidate_to_main(tmp_path):
+    repo, _ = _init_repo(tmp_path)
+    old_candidate = b'{"provider":"Cloudflare","cidrs":["198.51.100.0/24"]}\n'
+    advanced_main = b'{"provider":"Cloudflare","cidrs":["203.0.113.0/24"]}\n'
+    _create_automation_candidate(repo, old_candidate)
+    _write_snapshot(repo, advanced_main)
+    _git(repo, "add", SNAPSHOT_PATH)
+    _git(repo, "commit", "-m", "advance main snapshot")
+
+    worktree = _add_maintenance_worktree(repo, tmp_path)
+    actions = apply_candidates(
+        worktree,
+        candidate_dir=_candidate_dir(tmp_path, advanced_main),
+        branch_dir=worktree / DATA_RELATIVE_DIR,
+        base_revision="main",
+        data_relative_dir=DATA_RELATIVE_DIR,
+    )
+
+    assert actions == {SNAPSHOT_NAME: "reconcile_to_main"}
+    assert (worktree / SNAPSHOT_PATH).read_bytes() == advanced_main
+    assert _git(worktree, "diff", "--quiet", "main", "--", SNAPSHOT_PATH).returncode == 0
+
+
+def test_failed_provider_keeps_prior_candidate_only_if_main_snapshot_is_unchanged(tmp_path):
+    repo, main_snapshot = _init_repo(tmp_path)
+    previous_candidate = b'{"provider":"Cloudflare","cidrs":["198.51.100.0/24"]}\n'
+    _create_automation_candidate(repo, previous_candidate)
+    (repo / "README.txt").write_text("main advanced outside snapshot data\n", encoding="utf-8")
+    _git(repo, "add", "README.txt")
+    _git(repo, "commit", "-m", "unrelated main change")
+
+    worktree = _add_maintenance_worktree(repo, tmp_path)
+    actions = apply_candidates(
+        worktree,
+        candidate_dir=_candidate_dir(tmp_path, main_snapshot),
+        branch_dir=worktree / DATA_RELATIVE_DIR,
+        base_revision="main",
+        data_relative_dir=DATA_RELATIVE_DIR,
+        failed_providers={"cloudflare"},
+    )
+
+    assert actions == {SNAPSHOT_NAME: "preserve_failed_candidate"}
+    assert (worktree / SNAPSHOT_PATH).read_bytes() == previous_candidate
+
+
+def test_failed_provider_does_not_preserve_candidate_after_main_snapshot_advances(tmp_path):
+    repo, _ = _init_repo(tmp_path)
+    previous_candidate = b'{"provider":"Cloudflare","cidrs":["198.51.100.0/24"]}\n'
+    advanced_main = b'{"provider":"Cloudflare","cidrs":["203.0.113.0/24"]}\n'
+    _create_automation_candidate(repo, previous_candidate)
+    _write_snapshot(repo, advanced_main)
+    _git(repo, "add", SNAPSHOT_PATH)
+    _git(repo, "commit", "-m", "advance main snapshot")
+
+    worktree = _add_maintenance_worktree(repo, tmp_path)
+    actions = apply_candidates(
+        worktree,
+        candidate_dir=_candidate_dir(tmp_path, advanced_main),
+        branch_dir=worktree / DATA_RELATIVE_DIR,
+        base_revision="main",
+        data_relative_dir=DATA_RELATIVE_DIR,
+        failed_providers={"cloudflare"},
+    )
+
+    assert actions == {SNAPSHOT_NAME: "reconcile_to_main"}
+    assert (worktree / SNAPSHOT_PATH).read_bytes() == advanced_main
+
+
+def test_divergent_candidates_after_main_snapshot_change_are_reported_as_conflicts(tmp_path):
+    repo, _ = _init_repo(tmp_path)
+    branch_candidate = b'{"provider":"Cloudflare","cidrs":["198.51.100.0/24"]}\n'
+    advanced_main = b'{"provider":"Cloudflare","cidrs":["203.0.113.0/24"]}\n'
+    new_candidate = b'{"provider":"Cloudflare","cidrs":["192.0.2.128/25"]}\n'
+    _create_automation_candidate(repo, branch_candidate)
+    _write_snapshot(repo, advanced_main)
+    _git(repo, "add", SNAPSHOT_PATH)
+    _git(repo, "commit", "-m", "advance main snapshot")
+
+    worktree = _add_maintenance_worktree(repo, tmp_path)
+    original_branch_data = (worktree / SNAPSHOT_PATH).read_bytes()
+    actions = apply_candidates(
+        worktree,
+        candidate_dir=_candidate_dir(tmp_path, new_candidate),
+        branch_dir=worktree / DATA_RELATIVE_DIR,
+        base_revision="main",
+        data_relative_dir=DATA_RELATIVE_DIR,
+    )
+
+    assert actions == {SNAPSHOT_NAME: "conflict"}
+    assert (worktree / SNAPSHOT_PATH).read_bytes() == original_branch_data
+
+
+def test_human_changes_on_maintenance_branch_are_never_overwritten(tmp_path):
+    repo, _ = _init_repo(tmp_path)
+    _git(repo, "switch", "-c", BRANCH_NAME)
+    (repo / "README.txt").write_text("human change\n", encoding="utf-8")
+    _git(repo, "add", "README.txt")
+    _git(repo, "commit", "-m", "human branch change")
+    _git(repo, "switch", "main")
+
+    worktree = _add_maintenance_worktree(repo, tmp_path)
+    original_snapshot = (worktree / SNAPSHOT_PATH).read_bytes()
+    original_readme = (worktree / "README.txt").read_bytes()
+    with pytest.raises(MaintenanceConflictError, match="unrelated changes"):
+        apply_candidates(
+            worktree,
+            candidate_dir=_candidate_dir(
+                tmp_path, b'{"provider":"Cloudflare","cidrs":["203.0.113.0/24"]}\n'
+            ),
+            branch_dir=worktree / DATA_RELATIVE_DIR,
+            base_revision="main",
+            data_relative_dir=DATA_RELATIVE_DIR,
+        )
+
+    assert (worktree / SNAPSHOT_PATH).read_bytes() == original_snapshot
+    assert (worktree / "README.txt").read_bytes() == original_readme
+
+
+def test_workflow_uses_separate_worktree_and_closes_obsolete_prs_safely():
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+    preparation = workflow.split("- name: Prepare refresh branch and pull request", 1)[1].split(
+        "- name: Report maintenance status", 1
+    )[0]
 
-    assert "branch=\"infra-guard-snapshot-refresh\"" in workflow
-    assert "--force" not in workflow
-    assert "cancel-in-progress: false" in workflow
-    assert "actions/checkout@v7" in workflow
-    assert "actions/setup-python@v7" in workflow
+    assert "git worktree add" in preparation
+    assert "git switch" not in preparation
+    assert "gh pr close" in preparation
+    assert "origin/main" in preparation
+    assert '--failed-providers "$FAILED_PROVIDERS"' in preparation
+    assert 'git -C "$maintenance_worktree" push origin "HEAD:$branch"' in preparation
+    assert "--force" not in preparation
 
 
-def test_maintenance_workflow_checks_sources_even_when_committed_data_is_fresh():
+def test_workflow_reports_refresh_failures_after_candidate_processing():
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-
-    refresh_section = workflow.split("- name: Check dynamic sources weekly", 1)[1].split(
+    refresh_step = workflow.split("- name: Check dynamic sources weekly", 1)[1].split(
         "- name: Check candidate snapshot freshness", 1
     )[0]
 
-    assert "continue-on-error: true" in refresh_section
-    assert "if:" not in refresh_section
-
-
-def test_maintenance_workflow_preserves_committed_and_candidate_state_reporting():
-    workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-
-    assert "Committed snapshots on main" in workflow
-    assert "Candidate snapshots after refresh" in workflow
-    assert "pending refresh PR" in workflow
-    assert "A refresh PR does not mean committed snapshots" in workflow
-
-
-def test_repeated_identical_candidate_is_no_op():
-    snapshot = b'{"provider":"Cloudflare"}'
-    assert classify_candidate(snapshot, snapshot, snapshot) == "unchanged"
-
-
-def test_new_candidate_updates_branch_from_unchanged_main():
-    main = b'{"cidrs":["old"]}'
-    branch = main
-    candidate = b'{"cidrs":["new"]}'
-    assert classify_candidate(main, branch, candidate) == "update"
-
-
-def test_failed_provider_preserves_existing_branch_candidate():
-    main = b'{"cidrs":["old"]}'
-    branch = b'{"cidrs":["existing-candidate"]}'
-    candidate = main
-    assert classify_candidate(main, branch, candidate) == "preserve_branch"
-
-
-def test_merged_pr_retained_branch_is_no_op():
-    main = b'{"cidrs":["candidate"]}'
-    branch = main
-    candidate = main
-    assert classify_candidate(main, branch, candidate) == "unchanged"
-
-
-def test_main_advancing_to_candidate_needs_no_update():
-    main = b'{"cidrs":["new"]}'
-    branch = b'{"cidrs":["old"]}'
-    candidate = main
-    assert classify_candidate(main, branch, candidate) == "preserve_branch"
-
-
-def test_main_and_branch_diverge_from_new_candidate_is_conflict():
-    main = b'{"cidrs":["main"]}'
-    branch = b'{"cidrs":["human"]}'
-    candidate = b'{"cidrs":["provider"]}'
-    assert classify_candidate(main, branch, candidate) == "conflict"
+    assert "FAILED_PROVIDERS: ${{ steps.refresh.outputs.failed_providers }}" in workflow
+    assert "partial provider failure" in workflow
+    assert "REFRESH_OUTCOME" in workflow
+    assert "if [ \"$REFRESH_OUTCOME\" = \"failure\" ]" in workflow
+    assert "continue-on-error: true" in refresh_step

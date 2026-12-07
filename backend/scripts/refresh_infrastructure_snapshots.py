@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import os
 import sys
 import tempfile
 import urllib.error
@@ -49,6 +50,7 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "app" / "services" / "infrastru
 REQUEST_TIMEOUT_SECONDS = 20
 USER_AGENT = "ioc-workbench-infra-guard-refresh/1.0"
 METADATA_RENEWAL_DAYS_BEFORE_EXPIRY = 7
+GITHUB_META_API_URL = "https://api.github.com/meta"
 
 MANUAL_PROVIDERS = {
     "google_public_dns": "google_public_dns_ranges.json",
@@ -57,10 +59,38 @@ MANUAL_PROVIDERS = {
 }
 
 
-def _fetch(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+class _RejectAuthenticatedRedirect(urllib.request.HTTPRedirectHandler):
+    handler_order = 490
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise SnapshotValidationError(
+            "redirect refused for authenticated GitHub Meta API request"
+        )
+
+
+def _fetch(url: str, *, github_api_token: str | None = None) -> bytes:
+    headers = {"User-Agent": USER_AGENT}
+    opener = None
+    if github_api_token:
+        if url != GITHUB_META_API_URL:
+            raise SnapshotValidationError(
+                "GitHub API token may only be used with the official GitHub Meta API"
+            )
+        headers.update({
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {github_api_token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        })
+        opener = urllib.request.build_opener(_RejectAuthenticatedRedirect())
+
+    request = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+        response_context = (
+            opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS)
+            if opener is not None
+            else urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS)
+        )
+        with response_context as response:
             if response.status != 200:
                 raise SnapshotValidationError(f"unexpected HTTP status {response.status} from {url}")
             return response.read()
@@ -266,9 +296,11 @@ def build_github_pages_snapshot(payload: dict) -> dict:
     }
 
 
-def refresh_github_pages() -> dict:
+def refresh_github_pages(*, github_api_token: str | None = None) -> dict:
     try:
-        payload = json.loads(_fetch("https://api.github.com/meta").decode("utf-8"))
+        payload = json.loads(
+            _fetch(GITHUB_META_API_URL, github_api_token=github_api_token).decode("utf-8")
+        )
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise SnapshotValidationError(f"GitHub Pages: malformed response: {error}") from error
     return build_github_pages_snapshot(payload)
@@ -366,7 +398,12 @@ def refresh_one(name: str, *, dry_run: bool) -> None:
         raise SnapshotValidationError(f"{name}: could not read existing snapshot: {error}") from error
 
     print(f"[{name}] fetching live data...")
-    snapshot = refresh_fn(existing) if needs_existing else refresh_fn()
+    if name == "github_pages":
+        snapshot = refresh_fn(
+            github_api_token=os.environ.get("INFRA_GUARD_GITHUB_API_TOKEN")
+        )
+    else:
+        snapshot = refresh_fn(existing) if needs_existing else refresh_fn()
 
     old_count = _count_cidrs(existing)
     new_count = _count_cidrs(snapshot)
@@ -442,6 +479,11 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:
             print(f"[{name}] FAILED (existing snapshot left untouched): {error}")
             failures.append(name)
+
+    github_output = os.environ.get("GITHUB_OUTPUT")
+    if github_output:
+        with open(github_output, "a", encoding="utf-8") as output:
+            output.write(f"failed_providers={','.join(failures)}\n")
 
     print()
     if failures:

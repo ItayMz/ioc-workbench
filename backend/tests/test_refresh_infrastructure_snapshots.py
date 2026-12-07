@@ -8,6 +8,7 @@ app/services/infrastructure/data/ - all writes go to pytest's tmp_path.
 
 import json
 import sys
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -246,8 +247,11 @@ def test_cloudflare_dns_service_metadata_is_preserved_during_cdn_refresh():
     assert snapshot["services"][1]["verified_at"] == "2026-12-01T00:00:00Z"
 
 
-def test_unexpected_provider_exception_does_not_stop_remaining_providers(monkeypatch, capsys):
+def test_unexpected_provider_exception_does_not_stop_remaining_providers(
+    tmp_path, monkeypatch, capsys
+):
     attempted = []
+    github_output = tmp_path / "failed-providers-output.txt"
 
     def fake_refresh_one(name, *, dry_run):
         attempted.append(name)
@@ -255,12 +259,90 @@ def test_unexpected_provider_exception_does_not_stop_remaining_providers(monkeyp
             raise RuntimeError("unexpected provider failure")
 
     monkeypatch.setattr(refresh_module, "refresh_one", fake_refresh_one)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(github_output.resolve()))
 
     exit_code = refresh_module.main(["--provider", "cloudflare", "--provider", "fastly"])
 
     assert exit_code == 1
     assert attempted == ["cloudflare", "fastly"]
     assert "unexpected provider failure" in capsys.readouterr().out
+    assert github_output.read_text(encoding="utf-8") == "failed_providers=cloudflare\n"
+
+
+def test_github_meta_fetch_uses_token_only_for_official_api_without_redirects(monkeypatch):
+    seen = {}
+
+    class FakeResponse:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return b'{"pages":[]}'
+
+    class FakeOpener:
+        def open(self, request, *, timeout):
+            seen["request"] = request
+            seen["timeout"] = timeout
+            return FakeResponse()
+
+    def fake_build_opener(handler):
+        seen["redirect_handler"] = handler
+        return FakeOpener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", fake_build_opener)
+
+    response = refresh_module._fetch(
+        refresh_module.GITHUB_META_API_URL,
+        github_api_token="ephemeral-test-token",
+    )
+
+    assert response == b'{"pages":[]}'
+    request = seen["request"]
+    assert request.full_url == refresh_module.GITHUB_META_API_URL
+    assert request.get_header("Authorization") == "Bearer ephemeral-test-token"
+    assert seen["timeout"] == refresh_module.REQUEST_TIMEOUT_SECONDS
+    with pytest.raises(SnapshotValidationError, match="redirect refused"):
+        seen["redirect_handler"].redirect_request(
+            request, None, 302, "Found", {}, "https://untrusted.example/meta"
+        )
+
+    with pytest.raises(SnapshotValidationError, match="only be used"):
+        refresh_module._fetch(
+            "https://api.fastly.com/public-ip-list",
+            github_api_token="ephemeral-test-token",
+        )
+
+
+def test_github_meta_fetch_without_token_stays_unauthenticated(monkeypatch):
+    seen = {}
+
+    class FakeResponse:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return b'{"pages":[]}'
+
+    def fake_urlopen(request, *, timeout):
+        seen["request"] = request
+        seen["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    assert refresh_module._fetch(refresh_module.GITHUB_META_API_URL) == b'{"pages":[]}'
+    assert seen["request"].get_header("Authorization") is None
+    assert seen["timeout"] == refresh_module.REQUEST_TIMEOUT_SECONDS
 
 
 def test_unchanged_fresh_cloudflare_data_does_not_write(tmp_path, monkeypatch, capsys):
