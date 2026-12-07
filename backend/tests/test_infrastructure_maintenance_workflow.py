@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -249,8 +251,87 @@ def test_workflow_uses_separate_worktree_and_closes_obsolete_prs_safely():
     assert "gh pr close" in preparation
     assert "origin/main" in preparation
     assert '--failed-providers "$FAILED_PROVIDERS"' in preparation
+    assert 'PYTHONPATH="$GITHUB_WORKSPACE/backend"' in preparation
+    assert 'python "$GITHUB_WORKSPACE/backend/scripts/maintenance_branch.py"' in preparation
+    assert (
+        '--branch-dir "$maintenance_worktree/backend/app/services/infrastructure/data"'
+        in preparation
+    )
     assert 'git -C "$maintenance_worktree" push origin "HEAD:$branch"' in preparation
     assert "--force" not in preparation
+
+
+def test_workflow_uses_trusted_script_when_existing_branch_has_legacy_script(tmp_path):
+    repo, _ = _init_repo(tmp_path)
+    legacy_script = repo / "backend" / "scripts" / "maintenance_branch.py"
+    legacy_script.parent.mkdir(parents=True)
+    legacy_script.write_text(
+        "import argparse\n"
+        "parser = argparse.ArgumentParser()\n"
+        "parser.add_argument('--candidate-dir', required=True)\n"
+        "parser.add_argument('--branch-dir', required=True)\n"
+        "parser.add_argument('--base-revision')\n"
+        "parser.add_argument('--data-relative-dir')\n"
+        "parser.parse_args()\n",
+        encoding="utf-8",
+    )
+    legacy_script_bytes = legacy_script.read_bytes()
+    _git(repo, "add", "backend/scripts/maintenance_branch.py")
+    _git(repo, "commit", "-m", "add legacy maintenance script")
+
+    old_candidate = b'{"provider":"Cloudflare","cidrs":["198.51.100.0/24"]}\n'
+    new_candidate = b'{"provider":"Cloudflare","cidrs":["203.0.113.0/24"]}\n'
+    _create_automation_candidate(repo, old_candidate)
+
+    trusted_script = repo / "backend" / "scripts" / "maintenance_branch.py"
+    trusted_script.write_bytes(
+        (WORKSPACE / "backend" / "scripts" / "maintenance_branch.py").read_bytes()
+    )
+    _git(repo, "add", "backend/scripts/maintenance_branch.py")
+    _git(repo, "commit", "-m", "update trusted maintenance implementation")
+
+    worktree = _add_maintenance_worktree(repo, tmp_path)
+    branch_script = worktree / "backend" / "scripts" / "maintenance_branch.py"
+    assert branch_script.read_bytes() == legacy_script_bytes
+    assert "--failed-providers" not in branch_script.read_text(encoding="utf-8")
+
+    candidate_dir = _candidate_dir(tmp_path, new_candidate)
+    arguments = [
+        "--candidate-dir",
+        str(candidate_dir),
+        "--branch-dir",
+        str(worktree / DATA_RELATIVE_DIR),
+        "--base-revision",
+        "main",
+        "--data-relative-dir",
+        DATA_RELATIVE_DIR,
+        "--failed-providers",
+        "",
+    ]
+    legacy_run = subprocess.run(
+        [sys.executable, str(branch_script), *arguments],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert legacy_run.returncode != 0
+    assert "unrecognized arguments: --failed-providers" in legacy_run.stderr
+
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(repo / "backend")
+    trusted_run = subprocess.run(
+        [sys.executable, str(trusted_script), *arguments],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert trusted_run.returncode == 0, trusted_run.stderr
+    assert json.loads(trusted_run.stdout) == {SNAPSHOT_NAME: "update"}
+    assert (worktree / SNAPSHOT_PATH).read_bytes() == new_candidate
+    assert branch_script.read_bytes() == legacy_script_bytes
 
 
 def test_workflow_reports_refresh_failures_after_candidate_processing():

@@ -93,7 +93,8 @@ jobs:
             git worktree add -b "$branch" "$maintenance_worktree" origin/main
           fi
 
-          python "$maintenance_worktree/backend/scripts/maintenance_branch.py" \
+          PYTHONPATH="$GITHUB_WORKSPACE/backend" \
+            python "$GITHUB_WORKSPACE/backend/scripts/maintenance_branch.py" \
             --candidate-dir "$candidate_dir" \
             --branch-dir "$maintenance_worktree/backend/app/services/infrastructure/data" \
             --base-revision origin/main \
