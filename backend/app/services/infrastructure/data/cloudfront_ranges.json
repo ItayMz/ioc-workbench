@@ -2,7 +2,7 @@
   "provider": "Amazon",
   "source": "AWS published IP address ranges (ip-ranges.amazonaws.com/ip-ranges.json), filtered to service=CLOUDFRONT",
   "source_reference": "https://ip-ranges.amazonaws.com/ip-ranges.json",
-  "fetched_at": "2026-12-07T15:32:52Z",
+  "fetched_at": "2026-12-21T06:25:14Z",
   "services": [
     {
       "service": "Amazon CloudFront",
